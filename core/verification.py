@@ -701,6 +701,10 @@ class PostChangeVerifier:
         elif phase2_state in ("up", "down"):
             p2_up = phase2_state == "up"
 
+        # A live FortiGate reports selectors only. Phase 2 cannot come up without Phase 1.
+        if p1_up is None and p2_up is True and selector_states:
+            p1_up = True
+
         observed = {
             "name": p1_name,
             "status": tunnel_status,

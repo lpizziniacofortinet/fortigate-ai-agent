@@ -213,8 +213,9 @@ def get_system_logs(log_type: str = "event", limit: int = 15) -> Dict[str, Any]:
 
 def reset_vpn_tunnel(p1_name: str) -> Dict[str, Any]:
     """
-    Reset or flush an IPsec VPN Phase 1 tunnel to force re-negotiation.
-    Use this when a configured VPN tunnel is down or negotiation is stuck.
+    Take every Phase 2 selector of an IPsec tunnel down and bring it back up, to force re-negotiation.
+    Interrupts traffic through the tunnel. Use this when a configured VPN tunnel is down or negotiation is stuck.
+    If the result warns that a selector may still be down, tell the user immediately.
     
     Parameters:
     - p1_name: The Phase 1 configuration name of the VPN tunnel to reset.

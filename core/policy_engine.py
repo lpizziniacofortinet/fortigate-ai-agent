@@ -150,6 +150,10 @@ class DeterministicPolicyEngine:
 
     def _check_reset_vpn_tunnel(self, p: Dict[str, Any], vdom: str, violations: List[str], preconditions: List[str]) -> str:
         preconditions.append(f"Confirm IPsec Phase 1 tunnel '{p['p1_name']}' is configured in VDOM '{vdom}'.")
+        preconditions.append(
+            f"Traffic through '{p['p1_name']}' stops while it renegotiates. Do NOT continue if you or this agent reach "
+            "the FortiGate through this tunnel: access would be cut before it can be brought back up."
+        )
         return "high"
 
     def _check_disconnect_ssl_vpn_user(

@@ -986,10 +986,15 @@ class FortiGateClient:
             logger.error(f"Failed to backup configuration from FortiGate: {safe_err}")
             raise ConnectionError(f"Configuration backup failed: {safe_err}") from e
 
+    _VPN_RENEGOTIATION_POLLS = 5
+    _VPN_RENEGOTIATION_POLL_SECONDS = 2
+
     def reset_vpn_tunnel(self, p1_name: str) -> Dict[str, Any]:
         """
-        Sends a POST request to reset VPN Phase 1 tunnel statistics.
-        This forces Phase 1 negotiations to restart.
+        Takes each Phase 2 selector of an IPsec tunnel down and brings it back up.
+
+        One selector is cycled at a time, and once one cannot be brought back the others are left
+        alone, so a failure never takes down more than it has to. The tunnel must be named exactly.
         """
         precheck = self._execute_write_prechecks("reset_vpn_tunnel", {"p1_name": p1_name})
         if precheck:
@@ -1000,8 +1005,96 @@ class FortiGateClient:
                 "status": "success",
                 "message": f"[Mock Mode] Successfully triggered reset/flush for VPN tunnel '{p1_name}'."
             }
-        
-        return self._post("/monitor/vpn/ipsec/tunnel_reset_stats", json_data={"p1name": p1_name})
+
+        selectors = self._read_vpn_selectors(p1_name)
+        if selectors is None:
+            return {
+                "status": "not_found",
+                "message": f"No IPsec tunnel named '{p1_name}' is reported by the FortiGate. Nothing was reset.",
+            }
+
+        report: List[Dict[str, Any]] = []
+        for selector in selectors:
+            entry = self._cycle_vpn_selector(p1_name, selector)
+            report.append(entry)
+            if entry["up"] != "accepted":
+                break
+
+        changed = [e for e in report if e["up"] == "accepted" and e["down"] in ("accepted", "already_down")]
+        stranded = [e["selector"] for e in report if e["up"] != "accepted" and e["down"] in ("accepted", "unknown")]
+        if any("unknown" in (e["down"], e["up"]) for e in report):
+            status = "unknown"
+        elif len(changed) == len(selectors):
+            status = "success"
+        elif changed or stranded:
+            status = "partial"
+        else:
+            status = "error"
+
+        message = f"Reset {len(changed)} of {len(selectors)} Phase 2 selector(s) of tunnel '{p1_name}'."
+        if stranded:
+            commands = "; ".join(
+                f'diagnose vpn tunnel up "{s["p2name"]}" "{p1_name}" {s["p2serial"]}' for s in selectors if s["p2name"] in stranded
+            )
+            message += (
+                f" WARNING: {', '.join(stranded)} may still be DOWN: it was taken down and could not be confirmed back up. "
+                f"Run on the FortiGate: {commands}"
+            )
+        result: Dict[str, Any] = {"status": status, "message": message, "selectors": report}
+        if status == "success":
+            result["renegotiated"] = self._wait_for_vpn_selectors(p1_name)
+            if not result["renegotiated"]:
+                result["message"] += " The selectors have not all come back up yet: check the peer and the VPN event log."
+        return result
+
+    def _read_vpn_selectors(self, p1_name: str) -> Optional[List[Dict[str, Any]]]:
+        """Returns the Phase 2 selectors of exactly one tunnel, or None if it is not reported."""
+        tunnels = self._get("/monitor/vpn/ipsec").get("results")
+        if not isinstance(tunnels, list):
+            raise ValueError("Unsupported IPsec tunnel list response; nothing was reset.")
+        matches = [t for t in tunnels if isinstance(t, dict) and t.get("name") == p1_name]
+        if not matches:
+            return None
+        selectors = matches[0].get("proxyid")
+        if len(matches) > 1 or not isinstance(selectors, list) or not selectors:
+            raise ValueError(f"The Phase 2 selectors of tunnel '{p1_name}' could not be identified; nothing was reset.")
+        for selector in selectors:
+            if not isinstance(selector, dict) or not selector.get("p2name") or not isinstance(selector.get("p2serial"), int):
+                raise ValueError(f"A Phase 2 selector of tunnel '{p1_name}' has no name or serial; nothing was reset.")
+        return selectors
+
+    def _cycle_vpn_selector(self, p1_name: str, selector: Dict[str, Any]) -> Dict[str, Any]:
+        """Runs tunnel_down (if up) then tunnel_up. tunnel_up is always attempted once tunnel_down may have been applied."""
+        body = {"p1name": p1_name, "p2name": selector["p2name"], "p2serial": selector["p2serial"]}
+        entry: Dict[str, Any] = {"selector": selector["p2name"]}
+
+        def send(action: str) -> str:
+            try:
+                self._post(f"/monitor/vpn/ipsec/tunnel_{action}", json_data=body)
+                return "accepted"
+            except WriteOutcomeUnknownError as e:
+                entry[f"{action}_error"] = str(e)
+                return "unknown"
+            except Exception as e:
+                entry[f"{action}_error"] = self._sanitize_error_text(str(e))
+                return "rejected"
+
+        entry["down"] = "already_down" if selector.get("status") == "down" else send("down")
+        entry["up"] = send("up")
+        return entry
+
+    def _wait_for_vpn_selectors(self, p1_name: str) -> bool:
+        """Gives IKE a few seconds to renegotiate. False means not confirmed up, not that it failed."""
+        for attempt in range(self._VPN_RENEGOTIATION_POLLS):
+            if attempt:
+                time.sleep(self._VPN_RENEGOTIATION_POLL_SECONDS)
+            try:
+                selectors = self._read_vpn_selectors(p1_name)
+            except (ConnectionError, ValueError, requests.exceptions.RequestException):
+                continue
+            if selectors and all(s.get("status") == "up" for s in selectors):
+                return True
+        return False
 
     def toggle_interface(self, interface_name: str, status: str) -> Dict[str, Any]:
         """

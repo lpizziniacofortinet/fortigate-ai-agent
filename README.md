@@ -169,7 +169,7 @@ The agent communicates with the standard FortiOS REST API (`/api/v2`) and implem
 - **Interface State Modification**: `PUT /api/v2/cmdb/system/interface/{interface_name}` (administrative up/down toggle)
 - **SD-WAN Link Health**: `GET /api/v2/monitor/virtual-wan/health-check` (falls back to `GET /api/v2/monitor/virtual-wan/members` for SLA metrics, latency, jitter, and packet loss)
 - **VPN Tunnels**: `GET /api/v2/monitor/vpn/ipsec` and `GET /api/v2/monitor/vpn/ssl` (IPsec tunnel status and SSL-VPN active user sessions)
-- **IPsec Tunnel Reset**: `POST /api/v2/monitor/vpn/ipsec/tunnel_reset_stats` (forces Phase 1 re-negotiation)
+- **IPsec Tunnel Reset**: `GET /api/v2/monitor/vpn/ipsec` to resolve the Phase 2 selectors, then `POST .../vpn/ipsec/tunnel_down` and `tunnel_up` for each one
 - **SSL-VPN Disconnect**: `GET /api/v2/monitor/vpn/ssl` to resolve the user's session indexes, then `POST /api/v2/monitor/vpn/ssl/delete` for each one
 - **Routing Table**: `GET /api/v2/monitor/router/ipv4` (active IPv4 routing table entries)
 - **Static Route Creation**: `POST /api/v2/cmdb/router/static` (adds static IPv4 route entry)
@@ -227,7 +227,7 @@ The AI Agent exposes 26 Python function-calling tools (`FORTIGATE_TOOLS`) regist
 | **`backup_configuration`** | `destination_dir` (str, default: `".backups"`) | Downloads and saves a complete timestamped configuration snapshot (.conf) locally. |
 | **`apply_policy_hardening`** | `policy_id` (int) | Applies UTM security profiles (AV, IPS, Web Filter, SSL inspection) and session logging directly to a policy via REST API. |
 | **`quarantine_ip_address`** | `ip_address` (str), `duration_seconds` (int, default: `3600`), `reason` (str, default: `""`) | Bans and quarantines a malicious or compromised IP address on the FortiGate firewall. |
-| **`reset_vpn_tunnel`** | `p1_name` (str) | Flushes and resets an IPsec Phase 1 VPN tunnel to restart IKE/IPsec negotiations. |
+| **`reset_vpn_tunnel`** | `p1_name` (str) | Takes each Phase 2 selector of an IPsec tunnel down and up again. Interrupts its traffic, so never use it on the tunnel you manage the FortiGate through. |
 | **`toggle_interface`** | `interface_name` (str), `status` (`"up"` \| `"down"`) | Administratively enables (`up`) or disables (`down`) a network interface. |
 | **`add_static_route`** | `destination` (str), `gateway` (str), `interface` (str) | Configures a new static IPv4 route on the FortiGate firewall. |
 | **`toggle_firewall_policy`** | `policy_id` (int), `status` (`"enable"` \| `"disable"`) | Enables or disables a specific firewall security policy by policy ID. |
