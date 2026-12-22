@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import logging
 import warnings
 from urllib.parse import quote
@@ -451,6 +453,23 @@ class FortiGateClient:
 
         return self._get(f"/cmdb/system/interface/{encoded_intf}")
 
+    def get_interface_configs(self) -> Dict[str, Any]:
+        """
+        Retrieves CMDB configuration for all interfaces. Unlike /monitor/system/interface,
+        this includes `allowaccess` (enabled management protocols).
+        """
+        if self.mock:
+            return {
+                "status": "success",
+                "vdom": self.vdom,
+                "results": [
+                    {"name": i["name"], "vdom": self.vdom, "status": i.get("status", "up"), "allowaccess": "ping https ssh"}
+                    for i in self.get_interfaces()["results"]
+                ],
+            }
+
+        return self._get("/cmdb/system/interface")
+
     def get_vpn_status(self) -> Dict[str, Any]:
         """Retrieves VPN tunnel status including IPsec and SSL-VPN details."""
         if self.mock:
@@ -686,15 +705,84 @@ class FortiGateClient:
                 ][:limit]
             }
 
-        # Try memory log endpoint first, then disk, then current
-        for endpoint in ["/monitor/log/memory/messages", "/monitor/log/disk/messages", "/monitor/log/current"]:
+        categories = self._LOG_CATEGORIES.get(str(log_type).strip().lower())
+        if categories is None:
+            return {
+                "status": "error",
+                "results": [],
+                "message": f"Unsupported log_type '{log_type}'. Use one of: {', '.join(sorted(self._LOG_CATEGORIES))}.",
+            }
+
+        # Logs live under /api/v2/log/<device>/<category>, not under /monitor.
+        errors: List[str] = []
+        any_success = False
+        for device in ("memory", "disk"):
+            entries: List[Dict[str, Any]] = []
+            for category in categories:
+                try:
+                    entries.extend(self._fetch_log_category(device, category, limit))
+                    any_success = True
+                except Exception as e:
+                    safe_err = self._sanitize_error_text(str(e))
+                    logger.warning(f"Could not read {device} log '{category}': {safe_err}")
+                    errors.append(f"{device}/{category}: {safe_err}")
+                    if category == categories[0]:
+                        break  # device unreadable: don't spend retries on every other category
+            if entries:
+                entries.sort(key=lambda x: (str(x.get("date", "")), str(x.get("time", ""))), reverse=True)
+                result: Dict[str, Any] = {"status": "success", "source": device, "results": entries[:limit]}
+                if errors:
+                    result["errors"] = errors
+                return result
+
+        if any_success:
+            result = {"status": "success", "results": [], "message": f"No '{log_type}' log entries found."}
+            if errors:
+                result["errors"] = errors
+            return result
+
+        return {
+            "status": "error",
+            "results": [],
+            "errors": errors,
+            "message": "Log retrieval failed. This does NOT mean there are no log entries.",
+        }
+
+    _LOG_CATEGORIES: Dict[str, tuple] = {
+        "event": ("event/system", "event/vpn", "event/user", "event/router", "event/ha"),
+        "system": ("event/system",),
+        "vpn": ("event/vpn",),
+        "user": ("event/user",),
+        "router": ("event/router",),
+        "ha": ("event/ha",),
+        "traffic": ("traffic/forward",),
+        "security": ("virus/raw", "ips/raw", "webfilter/raw", "app-ctrl/raw", "anomaly/raw"),
+    }
+
+    def _fetch_log_category(self, device: str, category: str, limit: int) -> List[Dict[str, Any]]:
+        """Reads one FortiOS log category; `/raw` categories may return plain text lines instead of JSON."""
+        path = f"/log/{device}/{category}"
+        params = {"rows": limit}
+        if not category.endswith("/raw"):
+            results = self._get(path, params=params).get("results")
+        else:
+            text = self._get_raw(path, params=params)
             try:
-                return self._get(endpoint, params={"type": log_type, "limit": limit})
-            except Exception as e:
-                logger.warning(f"Could not read from {endpoint}: {e}")
-        
-        logger.warning("All log endpoints failed. Returning empty log results.")
-        return {"status": "warning", "results": [], "message": "Log retrieval not supported or logging is disabled on target FortiGate"}
+                parsed = json.loads(text)
+            except ValueError:
+                return [self._parse_raw_log_line(line) for line in text.splitlines() if line.strip()]
+            results = parsed.get("results") if isinstance(parsed, dict) else parsed
+        if results is None:
+            return []
+        if not isinstance(results, list):
+            raise ValueError("unsupported log response shape")
+        return [r for r in results if isinstance(r, dict)]
+
+    @staticmethod
+    def _parse_raw_log_line(line: str) -> Dict[str, Any]:
+        """Parses a FortiOS `key=value key="quoted value"` log line."""
+        fields = {k: (q or v) for k, q, v in re.findall(r'([\w-]+)=(?:"([^"]*)"|(\S*))', line)}
+        return fields or {"raw": line}
 
     def _sanitize_error_text(self, text: str) -> str:
         """Redacts configured API token from error strings before returning or logging."""
@@ -1095,23 +1183,54 @@ class FortiGateClient:
                 }
             }
 
+        mode: Optional[str] = None
+        errors: List[str] = []
         try:
-            return self._get("/monitor/system/ha-checksum")
+            ha_cfg = self._get("/cmdb/system/ha").get("results")
+            if isinstance(ha_cfg, list):
+                ha_cfg = ha_cfg[0] if ha_cfg else None
+            if isinstance(ha_cfg, dict) and ha_cfg.get("mode"):
+                mode = str(ha_cfg["mode"]).strip().lower()
         except Exception as e:
-            logger.warning(f"Could not fetch HA checksums: {e}. Trying /monitor/system/ha fallback...")
-            try:
-                return self._get("/monitor/system/ha")
-            except Exception as inner_e:
-                logger.info(f"HA cluster monitoring endpoints unavailable (likely standalone unit): {inner_e}")
-                return {
-                    "status": "standalone",
-                    "results": {
-                        "mode": "standalone",
-                        "sync_status": "standalone",
-                        "members": []
-                    },
-                    "message": "Device operating in standalone mode (HA not enabled)."
-                }
+            errors.append(f"HA config: {self._sanitize_error_text(str(e))}")
+
+        if mode == "standalone":
+            return {
+                "status": "success",
+                "results": {"mode": "standalone", "sync_status": "standalone", "members": []},
+                "message": "Device operating in standalone mode (HA not enabled).",
+            }
+
+        members: Optional[List[Dict[str, Any]]] = None
+        try:
+            raw = self._get("/monitor/system/ha-checksums", params={"scope": "global"}).get("results")
+            if isinstance(raw, list):
+                members = [m for m in raw if isinstance(m, dict)]
+            else:
+                errors.append("HA checksums: unsupported response shape")
+        except Exception as e:
+            errors.append(f"HA checksums: {self._sanitize_error_text(str(e))}")
+
+        # Never infer "standalone" or "in-sync" from missing data.
+        sync_status = "unknown"
+        if members is not None and len(members) >= 2:
+            mode = mode or "cluster"
+            checksums = [m.get("checksum") for m in members]
+            if all(isinstance(c, dict) and c for c in checksums):
+                sync_status = "in-sync" if all(c == checksums[0] for c in checksums) else "out-of-sync"
+        elif members is not None and mode is not None:
+            sync_status = "peer-missing"
+
+        result: Dict[str, Any] = {
+            "status": "error" if sync_status == "unknown" else "success",
+            "results": {"mode": mode or "unknown", "sync_status": sync_status, "members": members or []},
+        }
+        if sync_status == "unknown":
+            result["message"] = "HA state could not be determined. This does NOT mean the unit is standalone or in sync."
+        if errors:
+            result["errors"] = errors
+            logger.warning(f"HA status incomplete: {errors}")
+        return result
 
     def toggle_firewall_policy(self, policy_id: int, status: str) -> Dict[str, Any]:
         """
@@ -1216,7 +1335,35 @@ class FortiGateClient:
                 "message": f"[Mock Mode] Successfully disconnected SSL-VPN session for user '{username}'."
             }
 
-        return self._post("/monitor/vpn/ssl/disconnect", json_data={"user": username})
+        # FortiOS terminates sessions by index, so resolve the user's current sessions first.
+        sessions = self._get("/monitor/vpn/ssl").get("results")
+        if not isinstance(sessions, list):
+            raise ValueError("Unsupported SSL-VPN session list response; no session was disconnected.")
+        indexes = [
+            s["index"] for s in sessions
+            if isinstance(s, dict) and s.get("user_name") == username and isinstance(s.get("index"), int)
+        ]
+        if not indexes:
+            return {
+                "status": "not_found",
+                "message": f"No active SSL-VPN session found for user '{username}'. Nothing was disconnected.",
+                "disconnected_sessions": [],
+            }
+
+        done: List[int] = []
+        failed: List[Dict[str, Any]] = []
+        for index in indexes:
+            try:
+                self._post("/monitor/vpn/ssl/delete", json_data={"type": "websession", "index": index})
+                done.append(index)
+            except Exception as e:
+                failed.append({"index": index, "error": self._sanitize_error_text(str(e))})
+        return {
+            "status": "success" if not failed else ("partial" if done else "error"),
+            "message": f"Disconnected {len(done)} of {len(indexes)} SSL-VPN session(s) for user '{username}'.",
+            "disconnected_sessions": done,
+            "failed_sessions": failed,
+        }
 
     def get_vdom_list(self) -> Dict[str, Any]:
         """Retrieves the list of configured Virtual Domains (VDOMs) on the FortiGate."""
@@ -1311,14 +1458,31 @@ class FortiGateClient:
             }
 
         try:
-            return self._get("/monitor/system/fortiguard")
+            raw = self._get("/monitor/license/status").get("results")
         except Exception as e:
-            logger.warning(f"Failed to fetch FortiGuard status via /monitor/system/fortiguard: {e}. Trying fallback...")
-            try:
-                return self._get("/cmdb/system/fortiguard")
-            except Exception as inner_e:
-                logger.warning(f"Could not retrieve FortiGuard details: {inner_e}")
-                return {"status": "warning", "results": {}, "message": "FortiGuard status query not available or restricted."}
+            safe_err = self._sanitize_error_text(str(e))
+            logger.warning(f"Could not retrieve license status: {safe_err}")
+            return {
+                "status": "error",
+                "results": {},
+                "error": safe_err,
+                "message": "License status could not be read. This does NOT mean subscriptions are valid.",
+            }
+        if not isinstance(raw, dict):
+            return {"status": "error", "results": {}, "message": "Unsupported license status response shape."}
+
+        # Normalize the engines used by the audit and CLI: FortiOS reports an active licence as "licensed".
+        results = dict(raw)
+        for name, source in (("antivirus", "antivirus"), ("ips", "ips"), ("web_filter", "web_filtering")):
+            entry = raw.get(source)
+            if isinstance(entry, dict) and entry.get("status"):
+                fos_status = entry["status"]
+                results[name] = {
+                    **entry,
+                    "status": "valid" if fos_status == "licensed" else fos_status,
+                    "fortios_status": fos_status,
+                }
+        return {"status": "success", "results": results}
 
     def get_quarantined_ips(self) -> Dict[str, Any]:
         """
@@ -1375,10 +1539,10 @@ class FortiGateClient:
             }
 
         payload = {
-            "ip": ip_clean,
+            "ip_addresses": [ip_clean],
             "expiry": duration_seconds
         }
-        return self._post("/monitor/user/banned/add", json_data=payload)
+        return self._post("/monitor/user/banned/add_users", json_data=payload)
 
     def get_top_sessions(self, limit: int = 10, sort_by: str = "bytes") -> Dict[str, Any]:
         """
