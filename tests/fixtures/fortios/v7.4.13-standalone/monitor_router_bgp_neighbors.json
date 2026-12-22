@@ -1,0 +1,17 @@
+{
+  "http_status": 200,
+  "json": {
+    "action": "neighbors",
+    "build": 2933,
+    "http_method": "GET",
+    "name": "bgp",
+    "path": "router",
+    "results": [],
+    "serial": "text-7",
+    "status": "success",
+    "vdom": "root",
+    "version": "v7.4.13"
+  },
+  "params": {},
+  "path": "/monitor/router/bgp/neighbors"
+}

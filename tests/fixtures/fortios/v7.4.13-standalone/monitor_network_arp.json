@@ -1,0 +1,29 @@
+{
+  "http_status": 200,
+  "json": {
+    "build": 2933,
+    "http_method": "GET",
+    "name": "arp",
+    "path": "network",
+    "results": [
+      {
+        "age": 409,
+        "interface": "port2",
+        "ip": "198.18.0.16",
+        "mac": "02:00:00:00:00:0c"
+      },
+      {
+        "age": 0,
+        "interface": "port1",
+        "ip": "198.18.0.6",
+        "mac": "02:00:00:00:00:0d"
+      }
+    ],
+    "serial": "text-7",
+    "status": "success",
+    "vdom": "root",
+    "version": "v7.4.13"
+  },
+  "params": {},
+  "path": "/monitor/network/arp"
+}

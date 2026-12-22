@@ -1,0 +1,48 @@
+{
+  "http_status": 200,
+  "json": {
+    "action": "",
+    "build": 2933,
+    "http_method": "GET",
+    "http_status": 200,
+    "limit_reached": false,
+    "matched_count": 1,
+    "name": "static",
+    "next_idx": 0,
+    "path": "router",
+    "results": [
+      {
+        "bfd": "disable",
+        "blackhole": "disable",
+        "comment": "",
+        "device": "port1",
+        "distance": 10,
+        "dst": "0.0.0.0 0.0.0.0",
+        "dstaddr": "",
+        "dynamic-gateway": "disable",
+        "gateway": "198.18.0.6",
+        "internet-service": 0,
+        "internet-service-custom": "",
+        "link-monitor-exempt": "disable",
+        "preferred-source": "0.0.0.0",
+        "priority": 1,
+        "q_origin_key": 1,
+        "sdwan-zone": [],
+        "seq-num": 1,
+        "src": "0.0.0.0 0.0.0.0",
+        "status": "enable",
+        "tag": 0,
+        "vrf": "text-51",
+        "weight": 0
+      }
+    ],
+    "revision": "text-52",
+    "serial": "text-7",
+    "size": 1,
+    "status": "success",
+    "vdom": "root",
+    "version": "v7.4.13"
+  },
+  "params": {},
+  "path": "/cmdb/router/static"
+}
