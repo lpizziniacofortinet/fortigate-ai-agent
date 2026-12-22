@@ -15,7 +15,7 @@
         "last_update_result_status": "update_result_no_updates",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-201"
+        "version": "text-207"
       },
       "antispam": {
         "entitlement": "SPAM",
@@ -30,7 +30,7 @@
           "last_update_attempt": 1797948204,
           "last_update_method_status": "update_method_manual",
           "last_update_result_status": "update_result_no_updates",
-          "version": "text-200"
+          "version": "text-206"
         },
         "entitlement": "AVDB",
         "expires": 1825372800,
@@ -40,7 +40,7 @@
         "last_update_result_status": "update_result_no_updates",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-199"
+        "version": "text-205"
       },
       "appctrl": {
         "entitlement": "FMWR",
@@ -51,7 +51,7 @@
         "last_update_result_status": "update_result_not_authorized",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-204"
+        "version": "text-210"
       },
       "blacklisted_certificates": {
         "entitlement": "FURL",
@@ -62,7 +62,7 @@
         "last_update_result_status": "update_result_not_authorized",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-215"
+        "version": "text-221"
       },
       "botnet_domain": {
         "entitlement": "AVDB",
@@ -73,13 +73,13 @@
         "last_update_result_status": "update_result_no_updates",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-207"
+        "version": "text-213"
       },
       "botnet_ip": {
         "last_update": 1794367500,
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-205"
+        "version": "text-211"
       },
       "data_leak_prevention": {
         "entitlement": "DLDB",
@@ -90,7 +90,7 @@
         "last_update_result_status": "update_result_not_authorized",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-208"
+        "version": "text-214"
       },
       "device_os_id": {
         "entitlement": "FMWR",
@@ -101,7 +101,7 @@
         "last_update_result_status": "update_result_not_authorized",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-206"
+        "version": "text-212"
       },
       "firmware_updates": {
         "entitlement": "FMWR",
@@ -122,10 +122,10 @@
         "type": "live_cloud_service"
       },
       "forticare": {
-        "account": "text-196",
-        "company": "text-197",
-        "industry": "text-198",
-        "registration_status": "text-195",
+        "account": "text-202",
+        "company": "text-203",
+        "industry": "text-204",
+        "registration_status": "text-201",
         "registration_supported": true,
         "status": "registered",
         "support": {
@@ -176,12 +176,12 @@
       "fortiguard": {
         "connected": true,
         "connection_issue": false,
-        "fortigate_wan_ip": "198.18.0.17",
+        "fortigate_wan_ip": "198.18.0.14",
         "has_connected": true,
         "last_connection_success": 1797948204,
         "next_scheduled_update": 1797951804,
         "scheduled_updates_enabled": true,
-        "server_address": "text-194",
+        "server_address": "text-200",
         "supported": true,
         "type": "cloud_service_status",
         "update_server_usa": false
@@ -236,7 +236,7 @@
         "last_update_result_status": "update_result_not_authorized",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-211"
+        "version": "text-217"
       },
       "industrial_db": {
         "entitlement": "ISSS",
@@ -247,7 +247,7 @@
         "last_update_result_status": "update_result_not_authorized",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-204"
+        "version": "text-210"
       },
       "inline_casb": {
         "entitlement": "FMWR",
@@ -258,13 +258,13 @@
         "last_update_result_status": "update_result_not_authorized",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-212"
+        "version": "text-218"
       },
       "internet_service_db": {
         "last_update": 1794367500,
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-205"
+        "version": "text-211"
       },
       "iot_detection": {
         "definitions": {
@@ -276,7 +276,7 @@
           "last_update_result_status": "update_result_not_authorized",
           "status": "licensed",
           "type": "downloaded_fds_object",
-          "version": "text-216"
+          "version": "text-222"
         },
         "entitlement": "IOTH",
         "expires": 1825372800,
@@ -290,7 +290,7 @@
           "last_update_attempt": 1797948204,
           "last_update_method_status": "update_method_sched",
           "last_update_result_status": "update_result_no_updates",
-          "version": "text-203"
+          "version": "text-209"
         },
         "entitlement": "NIDS",
         "expires": 1825372800,
@@ -300,7 +300,7 @@
         "last_update_result_status": "update_result_not_authorized",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-202"
+        "version": "text-208"
       },
       "local_in_virtual_patching": {
         "entitlement": "FMWR",
@@ -311,7 +311,7 @@
         "last_update_result_status": "update_result_no_updates",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-213"
+        "version": "text-219"
       },
       "malicious_urls": {
         "entitlement": "NIDS",
@@ -322,7 +322,7 @@
         "last_update_result_status": "update_result_not_authorized",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-214"
+        "version": "text-220"
       },
       "mobile_malware": {
         "entitlement": "AVDB",
@@ -333,7 +333,7 @@
         "last_update_result_status": "update_result_no_updates",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-199"
+        "version": "text-205"
       },
       "ot_detection": {
         "detect_definitions": {
@@ -345,7 +345,7 @@
           "last_update_result_status": "update_result_no_updates",
           "status": "licensed",
           "type": "downloaded_fds_object",
-          "version": "text-217"
+          "version": "text-223"
         },
         "patch_definitions": {
           "entitlement": "ISSS",
@@ -356,7 +356,7 @@
           "last_update_result_status": "update_result_no_updates",
           "status": "licensed",
           "type": "downloaded_fds_object",
-          "version": "text-217"
+          "version": "text-223"
         }
       },
       "outbreak_prevention": {
@@ -374,7 +374,7 @@
         "last_update_result_status": "update_result_no_updates",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-209"
+        "version": "text-215"
       },
       "psirt_security_rating": {
         "entitlement": "FMWR",
@@ -385,7 +385,7 @@
         "last_update_result_status": "update_result_no_updates",
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-209"
+        "version": "text-215"
       },
       "sdwan_network_monitor": {
         "entitlement": "SWNM",
@@ -415,7 +415,7 @@
         "last_update": 0,
         "status": "licensed",
         "type": "downloaded_fds_object",
-        "version": "text-210"
+        "version": "text-216"
       },
       "vdom": {
         "can_upgrade": true,
@@ -429,8 +429,8 @@
         "cpu_used": 1,
         "is_payg": false,
         "license_model": 5,
-        "license_platform_name": "text-218",
-        "license_source": "text-219",
+        "license_platform_name": "text-224",
+        "license_source": "text-225",
         "mem_used": 4136632320,
         "status": "vm_valid",
         "type": "platform",

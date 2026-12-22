@@ -6,6 +6,23 @@
     "name": "interface",
     "path": "system",
     "results": {
+      "fortilink": {
+        "alias": "",
+        "duplex": 0,
+        "id": "fortilink",
+        "ip": "198.18.0.4",
+        "link": false,
+        "mac": "02:00:00:00:00:0b",
+        "mask": 24,
+        "name": "fortilink",
+        "rx_bytes": 0,
+        "rx_errors": 0,
+        "rx_packets": 0,
+        "speed": 0.0,
+        "tx_bytes": 0,
+        "tx_errors": 0,
+        "tx_packets": 0
+      },
       "port1": {
         "alias": "",
         "duplex": 1,
@@ -15,13 +32,13 @@
         "mac": "02:00:00:00:00:01",
         "mask": 20,
         "name": "port1",
-        "rx_bytes": 66737169,
+        "rx_bytes": 79618511,
         "rx_errors": 0,
-        "rx_packets": 106377,
+        "rx_packets": 198609,
         "speed": 10000.0,
-        "tx_bytes": 5875066,
+        "tx_bytes": 6904074,
         "tx_errors": 0,
-        "tx_packets": 20550
+        "tx_packets": 24757
       },
       "port10": {
         "alias": "",
@@ -32,13 +49,13 @@
         "mac": "02:00:00:00:00:0a",
         "mask": 0,
         "name": "port10",
-        "rx_bytes": 846,
+        "rx_bytes": 916,
         "rx_errors": 0,
-        "rx_packets": 11,
+        "rx_packets": 12,
         "speed": 10000.0,
-        "tx_bytes": 3528,
+        "tx_bytes": 7620,
         "tx_errors": 0,
-        "tx_packets": 29
+        "tx_packets": 62
       },
       "port2": {
         "alias": "",
@@ -49,13 +66,13 @@
         "mac": "02:00:00:00:00:02",
         "mask": 20,
         "name": "port2",
-        "rx_bytes": 37016,
+        "rx_bytes": 85433,
         "rx_errors": 0,
-        "rx_packets": 603,
+        "rx_packets": 1396,
         "speed": 10000.0,
-        "tx_bytes": 2492,
+        "tx_bytes": 4684,
         "tx_errors": 0,
-        "tx_packets": 21
+        "tx_packets": 37
       },
       "port3": {
         "alias": "",
@@ -66,13 +83,13 @@
         "mac": "02:00:00:00:00:03",
         "mask": 20,
         "name": "port3",
-        "rx_bytes": 33198,
+        "rx_bytes": 75765,
         "rx_errors": 0,
-        "rx_packets": 550,
+        "rx_packets": 1255,
         "speed": 10000.0,
-        "tx_bytes": 2450,
+        "tx_bytes": 4642,
         "tx_errors": 0,
-        "tx_packets": 20
+        "tx_packets": 36
       },
       "port4": {
         "alias": "",
@@ -83,13 +100,13 @@
         "mac": "02:00:00:00:00:04",
         "mask": 0,
         "name": "port4",
-        "rx_bytes": 846,
+        "rx_bytes": 916,
         "rx_errors": 0,
-        "rx_packets": 11,
+        "rx_packets": 12,
         "speed": 10000.0,
-        "tx_bytes": 2410,
+        "tx_bytes": 4378,
         "tx_errors": 0,
-        "tx_packets": 21
+        "tx_packets": 37
       },
       "port5": {
         "alias": "",
@@ -100,13 +117,13 @@
         "mac": "02:00:00:00:00:05",
         "mask": 0,
         "name": "port5",
-        "rx_bytes": 846,
+        "rx_bytes": 916,
         "rx_errors": 0,
-        "rx_packets": 11,
+        "rx_packets": 12,
         "speed": 10000.0,
-        "tx_bytes": 2222,
+        "tx_bytes": 4190,
         "tx_errors": 0,
-        "tx_packets": 19
+        "tx_packets": 35
       },
       "port6": {
         "alias": "",
@@ -117,13 +134,13 @@
         "mac": "02:00:00:00:00:06",
         "mask": 0,
         "name": "port6",
-        "rx_bytes": 846,
+        "rx_bytes": 916,
         "rx_errors": 0,
-        "rx_packets": 11,
+        "rx_packets": 12,
         "speed": 10000.0,
-        "tx_bytes": 2222,
+        "tx_bytes": 4190,
         "tx_errors": 0,
-        "tx_packets": 19
+        "tx_packets": 35
       },
       "port7": {
         "alias": "",
@@ -134,13 +151,13 @@
         "mac": "02:00:00:00:00:07",
         "mask": 0,
         "name": "port7",
-        "rx_bytes": 846,
+        "rx_bytes": 916,
         "rx_errors": 0,
-        "rx_packets": 11,
+        "rx_packets": 12,
         "speed": 10000.0,
-        "tx_bytes": 2222,
+        "tx_bytes": 4190,
         "tx_errors": 0,
-        "tx_packets": 19
+        "tx_packets": 35
       },
       "port8": {
         "alias": "",
@@ -151,13 +168,13 @@
         "mac": "02:00:00:00:00:08",
         "mask": 0,
         "name": "port8",
-        "rx_bytes": 846,
+        "rx_bytes": 916,
         "rx_errors": 0,
-        "rx_packets": 11,
+        "rx_packets": 12,
         "speed": 10000.0,
-        "tx_bytes": 2222,
+        "tx_bytes": 4190,
         "tx_errors": 0,
-        "tx_packets": 19
+        "tx_packets": 35
       },
       "port9": {
         "alias": "",
@@ -168,13 +185,30 @@
         "mac": "02:00:00:00:00:09",
         "mask": 0,
         "name": "port9",
-        "rx_bytes": 846,
+        "rx_bytes": 916,
         "rx_errors": 0,
-        "rx_packets": 11,
+        "rx_packets": 12,
         "speed": 10000.0,
-        "tx_bytes": 3640,
+        "tx_bytes": 7716,
         "tx_errors": 0,
-        "tx_packets": 30
+        "tx_packets": 63
+      },
+      "text-9": {
+        "alias": "",
+        "duplex": 0,
+        "id": "text-9",
+        "ip": "0.0.0.0",
+        "link": false,
+        "mac": "02:00:00:00:00:0b",
+        "mask": 0,
+        "name": "text-9",
+        "rx_bytes": 1832,
+        "rx_errors": 0,
+        "rx_packets": 24,
+        "speed": 0.0,
+        "tx_bytes": 15336,
+        "tx_errors": 0,
+        "tx_packets": 125
       }
     },
     "revision": "text-8",
@@ -183,6 +217,9 @@
     "vdom": "root",
     "version": "v7.4.13"
   },
-  "params": {},
+  "params": {
+    "include_aggregate": "true",
+    "include_vlan": "true"
+  },
   "path": "/monitor/system/interface"
 }
