@@ -1,0 +1,28 @@
+{
+  "http_status": 200,
+  "json": {
+    "build": 2933,
+    "category": "text-66",
+    "completed": 100,
+    "device": "text-65",
+    "http_method": "GET",
+    "now": 1797948931830,
+    "percent_logs_processed": 100,
+    "ready": true,
+    "results": [],
+    "rows": 5,
+    "serial": "text-7",
+    "session_id": 75,
+    "start": 1,
+    "status": "success",
+    "subcategory": "ha",
+    "total_lines": 0,
+    "vdom": "root",
+    "version": "v7.4.13"
+  },
+  "params": {
+    "filter": "subtype==ha",
+    "rows": 5
+  },
+  "path": "/log/memory/event/ha"
+}

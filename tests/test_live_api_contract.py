@@ -128,6 +128,24 @@ class TestLogs(unittest.TestCase):
         res = live_client().get_system_logs(limit=5)
         self.assertEqual([r["msg"] for r in res["results"]], ["new", "old"])
         self.assertEqual(fgt.gets[0], ("/log/memory/event/system", {"rows": 5}))
+        self.assertIn(("/log/memory/event/vpn", {"rows": 5, "filter": "subtype==vpn"}), fgt.gets)
+
+    def test_event_logs_take_one_request_when_the_path_is_not_a_filter(self):
+        entries = [{"time": "10:00:01", "subtype": "system"}, {"time": "10:00:00", "subtype": "wireless"}]
+        fgt = FakeFortiGate({"/log/memory/event/system": ok(entries)}).install(self)
+        self.assertEqual(live_client().get_system_logs(limit=5)["results"], entries)
+        self.assertEqual(len(fgt.gets), 1)
+
+    def test_one_subtype_never_returns_another(self):
+        every_event = ok([{"subtype": "system", "msg": "a"}, {"subtype": "vpn", "msg": "b"}])
+        FakeFortiGate({"/log/memory/event/vpn": every_event, "/log/memory/traffic/forward": ok([{"subtype": "local"}])}).install(self)
+        self.assertEqual([e["msg"] for e in live_client().get_system_logs("vpn")["results"]], ["b"])
+        self.assertEqual(live_client().get_system_logs("traffic")["results"], [])
+
+    def test_interfaces_include_aggregates_and_vlans(self):
+        fgt = FakeFortiGate({"/monitor/system/interface": ok({})}).install(self)
+        live_client().get_interfaces()
+        self.assertEqual(fgt.gets, [("/monitor/system/interface", {"include_vlan": "true", "include_aggregate": "true"})])
 
     def test_empty_memory_falls_back_to_disk(self):
         FakeFortiGate({

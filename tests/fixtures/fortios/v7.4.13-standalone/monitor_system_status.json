@@ -1,0 +1,25 @@
+{
+  "http_status": 200,
+  "json": {
+    "build": 2933,
+    "http_method": "GET",
+    "name": "status",
+    "path": "system",
+    "results": {
+      "build": 2933,
+      "hostname": "text-4",
+      "log_disk_status": "text-5",
+      "model": "text-3",
+      "model_name": "text-1",
+      "model_number": "text-2",
+      "serial": "text-7",
+      "version": "text-6"
+    },
+    "serial": "text-7",
+    "status": "success",
+    "vdom": "root",
+    "version": "v7.4.13"
+  },
+  "params": {},
+  "path": "/monitor/system/status"
+}

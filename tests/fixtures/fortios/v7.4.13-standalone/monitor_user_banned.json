@@ -1,0 +1,16 @@
+{
+  "http_status": 200,
+  "json": {
+    "build": 2933,
+    "http_method": "GET",
+    "name": "banned",
+    "path": "user",
+    "results": [],
+    "serial": "text-7",
+    "status": "success",
+    "vdom": "root",
+    "version": "v7.4.13"
+  },
+  "params": {},
+  "path": "/monitor/user/banned"
+}

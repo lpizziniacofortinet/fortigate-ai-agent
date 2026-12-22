@@ -430,7 +430,8 @@ class FortiGateClient:
                 ]
             }
 
-        return self._get("/monitor/system/interface")
+        # Aggregates and VLANs are only listed on request; tunnels and loopbacks never are
+        return self._get("/monitor/system/interface", params={"include_vlan": "true", "include_aggregate": "true"})
 
     def get_interface_config(self, interface_name: str) -> Dict[str, Any]:
         """Retrieves CMDB administrative configuration for a specific network interface."""
@@ -714,20 +715,28 @@ class FortiGateClient:
             }
 
         # Logs live under /api/v2/log/<device>/<category>, not under /monitor.
+        # The subtype in the path is not a filter: FortiOS 7.4 returns every event for event/vpn.
+        # So one subtype needs an explicit filter, while all events may take a single request.
+        mixed = categories is self._LOG_CATEGORIES["event"]
         errors: List[str] = []
         any_success = False
         for device in ("memory", "disk"):
             entries: List[Dict[str, Any]] = []
             for category in categories:
                 try:
-                    entries.extend(self._fetch_log_category(device, category, limit))
+                    unfiltered = mixed and category == categories[0]
+                    fetched = self._fetch_log_category(device, category, limit, subtype_filter=not unfiltered)
+                    entries.extend(fetched)
                     any_success = True
+                    if unfiltered and any(e.get("subtype") not in (None, "system") for e in fetched):
+                        break  # this FortiOS already returned every event subtype
                 except Exception as e:
                     safe_err = self._sanitize_error_text(str(e))
                     logger.warning(f"Could not read {device} log '{category}': {safe_err}")
                     errors.append(f"{device}/{category}: {safe_err}")
                     if category == categories[0]:
                         break  # device unreadable: don't spend retries on every other category
+            entries = self._unique_log_entries(entries)
             if entries:
                 entries.sort(key=lambda x: (str(x.get("date", "")), str(x.get("time", ""))), reverse=True)
                 result: Dict[str, Any] = {"status": "success", "source": device, "results": entries[:limit]}
@@ -756,13 +765,20 @@ class FortiGateClient:
         "router": ("event/router",),
         "ha": ("event/ha",),
         "traffic": ("traffic/forward",),
+        "local-traffic": ("traffic/local",),
         "security": ("virus/raw", "ips/raw", "webfilter/raw", "app-ctrl/raw", "anomaly/raw"),
     }
 
-    def _fetch_log_category(self, device: str, category: str, limit: int) -> List[Dict[str, Any]]:
+    def _fetch_log_category(
+        self, device: str, category: str, limit: int, subtype_filter: bool = True
+    ) -> List[Dict[str, Any]]:
         """Reads one FortiOS log category; `/raw` categories may return plain text lines instead of JSON."""
         path = f"/log/{device}/{category}"
-        params = {"rows": limit}
+        params: Dict[str, Any] = {"rows": limit}
+        subtype = None
+        if subtype_filter and category.startswith(("event/", "traffic/")):
+            subtype = category.split("/")[1]
+            params["filter"] = f"subtype=={subtype}"
         if not category.endswith("/raw"):
             results = self._get(path, params=params).get("results")
         else:
@@ -776,7 +792,17 @@ class FortiGateClient:
             return []
         if not isinstance(results, list):
             raise ValueError("unsupported log response shape")
-        return [r for r in results if isinstance(r, dict)]
+        # Checked here as well, in case a FortiOS version ignores the filter
+        return [r for r in results if isinstance(r, dict) and (subtype is None or r.get("subtype", subtype) == subtype)]
+
+    @staticmethod
+    def _unique_log_entries(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Drops exact repeats of one log entry, ignoring FortiOS's per-response metadata."""
+        unique = {
+            json.dumps({k: v for k, v in e.items() if k != "_metadata"}, sort_keys=True, default=str): e
+            for e in reversed(entries)
+        }
+        return list(reversed(unique.values()))
 
     @staticmethod
     def _parse_raw_log_line(line: str) -> Dict[str, Any]:

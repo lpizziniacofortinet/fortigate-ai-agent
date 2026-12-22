@@ -1,0 +1,8 @@
+{
+  "http_status": 200,
+  "params": {
+    "rows": 5
+  },
+  "path": "/log/memory/virus/raw",
+  "text": ""
+}
