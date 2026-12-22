@@ -93,6 +93,37 @@ class TestAuditEvidence(unittest.TestCase):
                 _, rules = self.audit(change={path: response})
                 self.assertIn(rules[rule].status, (AuditStatus.FAIL, AuditStatus.WARNING))
 
+    def test_features_not_in_use_are_not_passes(self):
+        report, rules = self.audit(change={
+            "/cmdb/system/ha": ok({"mode": "standalone"}),
+            "/monitor/virtual-wan/health-check": ok({}),
+            "/monitor/router/bgp/neighbors": ok([]),
+            "/monitor/router/ospf/neighbors": ok([]),
+            "/monitor/vpn/ipsec": ok([]),
+            "/monitor/system/interface": ok({"port1": {"name": "port1", "link": True}}),
+            "/cmdb/system/interface": ok([{"name": "port1", "allowaccess": "ping"}]),
+        })
+        not_in_use = {r for r, f in rules.items() if f.status == AuditStatus.NOT_APPLICABLE}
+        self.assertEqual(not_in_use, {"2.2", "4.1", "4.2", "5.1", "6.1"})
+        self.assertEqual((report.passed_count, report.evaluated_count, report.is_complete), (6, 6, True))
+        self.assertEqual(report.to_dict()["summary"]["not_applicable"], 5)
+
+    def test_wan_links_are_found_by_role_and_never_assumed_up(self):
+        def wan(link, **config):
+            config = {"name": "agg1", "role": "wan", "allowaccess": "ping", "status": "up", "vdom": "root", **config}
+            monitor = {"port1": {"name": "port1", "link": True}}
+            if link is not None:
+                monitor["agg1"] = {"name": "agg1", "link": link}
+            _, rules = self.audit(change={
+                "/monitor/system/interface": ok(monitor), "/cmdb/system/interface": ok([config]),
+            })
+            return rules["2.2"].status
+        self.assertEqual(wan(True), AuditStatus.PASS)
+        self.assertEqual(wan(False), AuditStatus.WARNING)
+        self.assertEqual(wan(None), AuditStatus.UNKNOWN)
+        self.assertEqual(wan(None, status="down"), AuditStatus.WARNING)
+        self.assertEqual(wan(None, vdom="other"), AuditStatus.NOT_APPLICABLE)
+
     def test_known_failure_outranks_missing_evidence(self):
         _, rules = self.audit(change={
             "/monitor/router/bgp/neighbors": ok([{"neighbor_ip": "10.0.0.1", "state": "Active"}]),
