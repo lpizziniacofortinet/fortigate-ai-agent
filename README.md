@@ -116,6 +116,7 @@ Every telemetry read and configuration write passes through deterministic securi
 | **1. Untrusted Telemetry Defense** | `wrap_untrusted_tool_output()` in `agent.py` | Wraps all FortiGate logs, policy names, comments, and descriptions in explicit `<<<BEGIN_UNTRUSTED_FORTIGATE_EVIDENCE>>>` delimiters and neutralizes boundary spoofing to block indirect prompt injection. |
 | **2. Least-Privilege ToolCatalog** | `tools/registry.py` + `core/agent_base.py` | Diagnostic specialists and the Orchestrator are structurally forbidden from binding `REMEDIATION_WRITE` tools. URL path parameters are validated and percent-encoded against path traversal. |
 | **3. Proposal-Bound Approval** | `write_authorization.py` | Centralizes write authorization with SHA-256 `ChangeProposal` digests and single-use, expiring `ApprovalToken`s. Non-interactive (JSON/CI/cron) writes are **denied by default** without an exact approval token. |
+| **3b. Deterministic Policy Engine** | `core/policy_engine.py` | Every write tool, in every mode, is validated before approval is requested. Operator approval cannot override a denial (e.g. bringing down `mgmt`/HA interfaces, permanent or loopback quarantine). |
 | **4. Fail-Closed Pre-Change Backup** | `FortiGateClient._execute_write_prechecks()` | Downloads raw plain-text `.conf` from `/monitor/system/config/backup` and verifies the file exists, is non-empty, and is valid before any write. Any backup failure aborts the write with `BackupRequiredError`. |
 | **5. Verified TLS & XSS-Hardened Reports** | `config.py`, `fortigate_client.py`, `main.py` | Enables `VERIFY_SSL=True` by default (supports custom `CA_BUNDLE`; explicit `--insecure` emits prominent warning). HTML report exports escape all untrusted fields and pin `marked@12.0.2` + `dompurify@3.0.9` with SHA-384 SRI hashes. |
 
@@ -159,29 +160,30 @@ sequenceDiagram
 The agent communicates with the standard FortiOS REST API (`/api/v2`) and implements automatic fallback endpoints for multi-version compatibility:
 
 - **System Status**: `GET /api/v2/monitor/system/status` (falls back to `GET /api/v2/cmdb/system/global` if restricted)
-- **HA Cluster & Sync**: `GET /api/v2/monitor/system/ha-checksum` (falls back to `GET /api/v2/monitor/system/ha`)
+- **HA Cluster & Sync**: `GET /api/v2/cmdb/system/ha` (mode) and `GET /api/v2/monitor/system/ha-checksums` (member checksums). Unreadable HA state is reported as `unknown`, never as standalone
 - **System Resources**: `GET /api/v2/monitor/system/resource/usage` (falls back to `GET /api/v2/monitor/system/resource`)
 - **Active Firewall Sessions & Top Talkers**: `GET /api/v2/monitor/firewall/session` (live traffic flows, top source/dest IPs, port distribution, bandwidth metrics)
 - **Network Interfaces**: `GET /api/v2/monitor/system/interface` (status, speed, duplex, IP, and traffic counts)
+- **Interface Management Access**: `GET /api/v2/cmdb/system/interface` (`allowaccess` protocols, used by the security audit)
 - **Interface State Modification**: `PUT /api/v2/cmdb/system/interface/{interface_name}` (administrative up/down toggle)
 - **SD-WAN Link Health**: `GET /api/v2/monitor/virtual-wan/health-check` (falls back to `GET /api/v2/monitor/virtual-wan/members` for SLA metrics, latency, jitter, and packet loss)
 - **VPN Tunnels**: `GET /api/v2/monitor/vpn/ipsec` and `GET /api/v2/monitor/vpn/ssl` (IPsec tunnel status and SSL-VPN active user sessions)
 - **IPsec Tunnel Reset**: `POST /api/v2/monitor/vpn/ipsec/tunnel_reset_stats` (forces Phase 1 re-negotiation)
-- **SSL-VPN Disconnect**: `POST /api/v2/monitor/vpn/ssl/disconnect` (active user session termination)
+- **SSL-VPN Disconnect**: `GET /api/v2/monitor/vpn/ssl` to resolve the user's session indexes, then `POST /api/v2/monitor/vpn/ssl/delete` for each one
 - **Routing Table**: `GET /api/v2/monitor/router/ipv4` (active IPv4 routing table entries)
 - **Static Route Creation**: `POST /api/v2/cmdb/router/static` (adds static IPv4 route entry)
 - **BGP Dynamic Routing**: `GET /api/v2/monitor/router/bgp/neighbors` (BGP peer status, uptime, route counts)
 - **OSPF Dynamic Routing**: `GET /api/v2/monitor/router/ospf/neighbors` (falls back to `GET /api/v2/monitor/router/ospf`)
 - **Firewall Policies**: `GET /api/v2/cmdb/firewall/policy` (inspects configured security rules)
 - **Firewall Policy Toggle**: `PUT /api/v2/cmdb/firewall/policy/{policy_id}` (enable or disable specific policies)
-- **FortiGuard Subscriptions**: `GET /api/v2/monitor/system/fortiguard` (falls back to `GET /api/v2/cmdb/system/fortiguard` for AV, IPS, Web Filter, and signature engine levels)
+- **FortiGuard Subscriptions**: `GET /api/v2/monitor/license/status` (AV, IPS, and Web Filter licence state)
 - **Quarantined / Banned IPs**: `GET /api/v2/monitor/user/banned` (active banned hosts table)
-- **IP Quarantine / Ban**: `POST /api/v2/monitor/user/banned/add` (immediate threat containment)
+- **IP Quarantine / Ban**: `POST /api/v2/monitor/user/banned/add_users` (immediate threat containment)
 - **Virtual Domains (VDOMs)**: `GET /api/v2/cmdb/system/vdom` (configured VDOM partitions)
 - **ARP Table**: `GET /api/v2/monitor/network/arp` (falls back to `GET /api/v2/monitor/system/arp` for Layer 2 MAC mappings)
 - **DHCP Leases**: `GET /api/v2/monitor/system/dhcp` (falls back to `GET /api/v2/monitor/system/dhcp/status` for active IP allocations)
 - **Configuration Backup**: `GET /api/v2/monitor/system/config/backup` (full system configuration snapshot)
-- **Event Logs**: `GET /api/v2/monitor/log/memory/messages` (falls back to `GET /api/v2/monitor/log/disk/messages` and `GET /api/v2/monitor/log/current`)
+- **Event Logs**: `GET /api/v2/log/memory/{category}` (falls back to `GET /api/v2/log/disk/{category}`), e.g. `event/system`, `event/vpn`, `traffic/forward`
 
 For authentication, the client utilizes the secure **`Authorization: Bearer <API-TOKEN>`** HTTP header conforming to modern FortiOS standards (v7.2.x, v7.4.x, v7.6.x+).
 
@@ -195,7 +197,7 @@ The AI Agent exposes 26 Python function-calling tools (`FORTIGATE_TOOLS`) regist
 
 | Tool Name | Parameters | Description / Telemetry Gathered |
 | :--- | :--- | :--- |
-| **`run_security_audit`** | _None_ | Executes full FortiOS Security Posture & CIS Hardening Benchmark Audit, computing the 0-100 score, letter grade (A-F), policy shadowing conflicts, and automated CLI hardening playbook. |
+| **`run_security_audit`** | _None_ | Executes full FortiOS Security Posture & CIS Hardening Benchmark Audit, computing the 0-100 score, letter grade (A-F), policy shadowing conflicts, and automated CLI hardening playbook. Checks whose data cannot be read are reported as `UNKNOWN`: the grade becomes `INCOMPLETE` and the score an upper bound (no score at all if nothing could be read). |
 | **`get_system_status`** | _None_ | Retrieves hostname, firmware version, build number, serial number, uptime, HA cluster role, and operation mode. |
 | **`get_system_resources`** | _None_ | Retrieves CPU utilization (%), memory usage (%), active and maximum concurrent sessions, and disk usage. |
 | **`get_top_sessions`** | `limit` (int, default: `10`), `sort_by` (str, default: `"bytes"`) | Retrieves active firewall session table entries, sorted by bandwidth consumption (`bytes`), packets, or duration, plus top talker sources/destinations. |
