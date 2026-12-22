@@ -20,7 +20,7 @@ from core.schemas import (
 )
 from fortigate_client import FortiGateClient
 from tools.registry import ToolCapability, ToolCatalog
-from write_authorization import WriteApprovalError, WriteAuthorizationController
+from write_authorization import WriteAuthorizationController
 
 
 class _DummyNetworkAgent(BaseAgent):
@@ -88,36 +88,17 @@ class TestPhase1Foundation(unittest.TestCase):
         self.assertTrue(res2["untrusted_evidence"])
         self.assertEqual(spy_client.get_interfaces.call_count, 1)
 
-    def test_remediation_tools_require_explicit_approval_and_invalidate_cache(self):
-        catalog = ToolCatalog.default()
-        rem_tools = {
+    def test_remediation_tools_can_only_propose(self):
+        tools = {
             fn.__name__: fn
-            for fn in catalog.bind_for_role(
-                AgentRole.REMEDIATION,
-                {ToolCapability.BACKUP_READ, ToolCapability.REMEDIATION_WRITE},
-                self.context,
+            for fn in ToolCatalog.default().bind_for_role(
+                AgentRole.REMEDIATION, {ToolCapability.BACKUP_READ, ToolCapability.CHANGE_PROPOSE}, self.context
             )
         }
-        self.assertIn("toggle_interface", rem_tools)
-
-        # Denied without proposal-bound approval in non-TTY mode
-        with self.assertRaises(WriteApprovalError):
-            rem_tools["toggle_interface"]("port1", "up")
-
-        # Populate cache, then authorize exact write -> cache must be invalidated
-        self.context.get_or_fetch("get_interfaces", lambda: {"results": []})
-        self.assertGreater(len(self.context._cache), 0)
-
-        prop = self.auth_ctrl.create_proposal(
-            action="toggle_interface",
-            target="port1",
-            vdom="root",
-            parameters={"interface_name": "port1", "status": "up"},
-        )
-        self.auth_ctrl.register_approval(self.auth_ctrl.issue_approval(prop))
-        res = rem_tools["toggle_interface"]("port1", "up")
-        self.assertEqual(res["status"], "dry_run")
-        self.assertEqual(len(self.context._cache), 0)
+        self.assertEqual(set(tools), {"backup_configuration", "propose_change"})
+        res = tools["propose_change"]("toggle_interface", "port1", {"interface_name": "port1", "status": "up"})
+        self.assertEqual((res["status"], res["executed"]), ("awaiting_operator_approval", False))
+        self.assertIn(res["proposal_id"], self.context.proposals)
 
     def test_model_registry_flagship_defaults_and_per_agent_overrides(self):
         with patch.dict(os.environ, {}, clear=False):

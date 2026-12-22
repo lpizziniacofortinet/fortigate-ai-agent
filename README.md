@@ -114,9 +114,10 @@ Every telemetry read and configuration write passes through deterministic securi
 | Control Layer | Implementation | Protection |
 | :--- | :--- | :--- |
 | **1. Untrusted Telemetry Defense** | `wrap_untrusted_tool_output()` in `agent.py` | Wraps all FortiGate logs, policy names, comments, and descriptions in explicit `<<<BEGIN_UNTRUSTED_FORTIGATE_EVIDENCE>>>` delimiters and neutralizes boundary spoofing to block indirect prompt injection. |
-| **2. Least-Privilege ToolCatalog** | `tools/registry.py` + `core/agent_base.py` | Diagnostic specialists and the Orchestrator are structurally forbidden from binding `REMEDIATION_WRITE` tools. URL path parameters are validated and percent-encoded against path traversal. |
+| **2. Least-Privilege ToolCatalog** | `tools/registry.py` + `core/agent_base.py` | No agent can bind a tool that writes. The `RemediationAgent` can only call `propose_change`, which executes nothing. URL path parameters are validated and percent-encoded against path traversal. |
 | **3. Proposal-Bound Approval** | `write_authorization.py` | Centralizes write authorization with SHA-256 `ChangeProposal` digests and single-use, expiring `ApprovalToken`s. Non-interactive (JSON/CI/cron) writes are **denied by default** without an exact approval token. |
-| **3b. Deterministic Policy Engine** | `core/policy_engine.py` | Every write tool, in every mode, is validated before approval is requested. Operator approval cannot override a denial (e.g. bringing down `mgmt`/HA interfaces, permanent or loopback quarantine). |
+| **3b. Deterministic Policy Engine** | `core/policy_engine.py` | Every write, in every mode, is validated before approval is requested. The target must name the same object as the parameters. Operator approval cannot override a denial (e.g. bringing down `mgmt`/HA interfaces, permanent or loopback quarantine). |
+| **3c. Single Write Path** | `core/write_executor.py` + `core/write_actions.py` | `WriteExecutor` is the only code that changes a device. It rejects proposals modified after creation, runs an approved proposal once, and never repeats a write whose outcome is unknown. |
 | **4. Fail-Closed Pre-Change Backup** | `FortiGateClient._execute_write_prechecks()` | Downloads raw plain-text `.conf` from `/monitor/system/config/backup` and verifies the file exists, is non-empty, and is valid before any write. Any backup failure aborts the write with `BackupRequiredError`. |
 | **5. Verified TLS & XSS-Hardened Reports** | `config.py`, `fortigate_client.py`, `main.py` | Enables `VERIFY_SSL=True` by default (supports custom `CA_BUNDLE`; explicit `--insecure` emits prominent warning). HTML report exports escape all untrusted fields and pin `marked@12.0.2` + `dompurify@3.0.9` with SHA-384 SRI hashes. |
 
@@ -168,7 +169,7 @@ The agent communicates with the standard FortiOS REST API (`/api/v2`) and implem
 - **Interface State Modification**: `PUT /api/v2/cmdb/system/interface/{interface_name}` (administrative up/down toggle)
 - **SD-WAN Link Health**: `GET /api/v2/monitor/virtual-wan/health-check` (falls back to `GET /api/v2/monitor/virtual-wan/members` for SLA metrics, latency, jitter, and packet loss)
 - **VPN Tunnels**: `GET /api/v2/monitor/vpn/ipsec` and `GET /api/v2/monitor/vpn/ssl` (IPsec tunnel status and SSL-VPN active user sessions)
-- **IPsec Tunnel Reset**: `POST /api/v2/monitor/vpn/ipsec/tunnel_reset_stats` (forces Phase 1 re-negotiation)
+- **IPsec Tunnel Reset**: `GET /api/v2/monitor/vpn/ipsec` to resolve the Phase 2 selectors, then `POST .../vpn/ipsec/tunnel_down` and `tunnel_up` for each one
 - **SSL-VPN Disconnect**: `GET /api/v2/monitor/vpn/ssl` to resolve the user's session indexes, then `POST /api/v2/monitor/vpn/ssl/delete` for each one
 - **Routing Table**: `GET /api/v2/monitor/router/ipv4` (active IPv4 routing table entries)
 - **Static Route Creation**: `POST /api/v2/cmdb/router/static` (adds static IPv4 route entry)
@@ -226,7 +227,7 @@ The AI Agent exposes 26 Python function-calling tools (`FORTIGATE_TOOLS`) regist
 | **`backup_configuration`** | `destination_dir` (str, default: `".backups"`) | Downloads and saves a complete timestamped configuration snapshot (.conf) locally. |
 | **`apply_policy_hardening`** | `policy_id` (int) | Applies UTM security profiles (AV, IPS, Web Filter, SSL inspection) and session logging directly to a policy via REST API. |
 | **`quarantine_ip_address`** | `ip_address` (str), `duration_seconds` (int, default: `3600`), `reason` (str, default: `""`) | Bans and quarantines a malicious or compromised IP address on the FortiGate firewall. |
-| **`reset_vpn_tunnel`** | `p1_name` (str) | Flushes and resets an IPsec Phase 1 VPN tunnel to restart IKE/IPsec negotiations. |
+| **`reset_vpn_tunnel`** | `p1_name` (str) | Takes each Phase 2 selector of an IPsec tunnel down and up again. Interrupts its traffic, so never use it on the tunnel you manage the FortiGate through. |
 | **`toggle_interface`** | `interface_name` (str), `status` (`"up"` \| `"down"`) | Administratively enables (`up`) or disables (`down`) a network interface. |
 | **`add_static_route`** | `destination` (str), `gateway` (str), `interface` (str) | Configures a new static IPv4 route on the FortiGate firewall. |
 | **`toggle_firewall_policy`** | `policy_id` (int), `status` (`"enable"` \| `"disable"`) | Enables or disables a specific firewall security policy by policy ID. |
@@ -427,7 +428,32 @@ python3 main.py --enable-write
 * **Non-Interactive / JSON / CI / Cron Sessions**: Write actions are **denied by default** (`WriteApprovalError`) in non-TTY execution—`ENABLE_WRITE_ACTIONS=True` alone never authorizes a specific change. Automated pipelines must supply an explicit, unexpired, single-use `ApprovalToken` bound to the exact proposal digest.
 * **Fail-Closed Pre-Change Backup**: When `BACKUP_BEFORE_WRITE=True` (default), the client downloads a raw `.conf` snapshot from `/monitor/system/config/backup` and verifies the file exists, is non-empty, and is readable before proceeding. Any backup failure aborts the write with `BackupRequiredError`.
 
-### 3. FortiOS REST API Permission Handling
+### 3. Write Outcomes & Retries
+A write is never repeated once FortiOS may have processed it.
+
+| What happened | Retried? | Result |
+| :--- | :--- | :--- |
+| HTTP 429 | Yes, up to 3 attempts (rejected before processing) | Error if still limited |
+| Connection could not be opened, HTTP 4xx | No | `ConnectionError`: not applied |
+| Timeout, connection reset, HTTP 5xx, unreadable answer | No | Read back, then `applied` or `unknown` |
+
+Each write result has an `outcome`:
+
+* `applied`: FortiOS accepted the change, or the requested state was read back afterwards.
+* `not_applied`: dry run, rejected, or nothing to change.
+* `incomplete`: only part of it was done (e.g. some of a user's SSL-VPN sessions).
+* `unknown`: the change **may or may not be active**. Check the device before proposing it again; a new proposal needs a new approval.
+
+| Action | Safe to repeat by hand? | Can read-back settle an unknown outcome? |
+| :--- | :--- | :--- |
+| `toggle_interface`, `toggle_firewall_policy`, `apply_policy_hardening`, `disconnect_ssl_vpn_user` | Yes, same end state | Yes |
+| `add_static_route` | No, may create a duplicate route | Yes |
+| `quarantine_ip_address` | No, may restart the ban timer | Yes |
+| `reset_vpn_tunnel` | No, resets again | No, the tunnel may already have been up |
+
+Code that calls `FortiGateClient` directly must handle `WriteOutcomeUnknownError` the same way.
+
+### 4. FortiOS REST API Permission Handling
 If write actions are enabled in the agent but your FortiGate API token is restricted to a **Read-Only** profile in FortiOS, the firewall returns `403 Forbidden` errors. The AI agent catches these permission errors, reports them clearly, and generates the exact FortiOS CLI commands for manual execution.
 
 ---
@@ -494,6 +520,7 @@ python3 -m unittest discover -s tests -v
 ### Test Coverage Highlights
 * **Phase 1 Multi-Agent Foundation (`tests/test_phase1_foundation.py`)**: Validates Pydantic contracts, least-privilege `ToolCatalog` scoping, shared per-investigation telemetry caching, flagship `ModelRegistry` defaults, provider error fallbacks, and async timeouts.
 * **Write Authorization (`tests/test_write_authorization.py`)**: Verifies centralized proposal-bound approvals, non-TTY default denial, TTL expiration, replay prevention, and parameter mismatch rejection.
+* **Guarded Write Path (`tests/test_write_executor.py`, `tests/test_write_failures.py`)**: Target/parameter consistency, tampered and replayed proposals, bypass attempts, and timeouts, resets, 429 and 5xx against a local HTTP server.
 * **Fail-Closed Backups (`tests/test_backup_fail_closed.py`)**: Tests live plain-text `.conf` backup handling, API/filesystem/empty/corrupt backup aborts, and API token redaction.
 * **TLS Verification Defaults (`tests/test_security_tls.py`)**: Asserts `VERIFY_SSL=True` by default, custom CA bundle handling, fast-fail `TLSVerificationError`, and prominent insecure opt-out warnings.
 * **Prompt-Injection Defense (`tests/test_prompt_injection.py`)**: Tests adversarial payloads in logs, policy names, comments, and interface descriptions against untrusted-evidence delimiting.
@@ -511,6 +538,8 @@ python3 -m unittest discover -s tests -v
 │   ├── agent_base.py            # BaseAgent with least-privilege enforcement & async timeouts
 │   ├── context.py               # InvestigationContext (correlation IDs & shared telemetry cache)
 │   ├── llm_provider.py          # Provider abstraction (Gemini/Mock) & flagship ModelRegistry
+│   ├── write_actions.py         # Canonical definition of every supported write
+│   ├── write_executor.py        # The only path that changes a FortiGate
 │   └── schemas.py               # Shared Pydantic contracts (AgentResult, AgentFinding, EvidenceItem)
 ├── tools/
 │   ├── registry.py              # Capability-based ToolCatalog with role isolation
@@ -518,7 +547,7 @@ python3 -m unittest discover -s tests -v
 │   ├── security_tools.py        # Read-only Security & audit tools
 │   ├── threat_tools.py          # Read-only Threat, log, and session tools
 │   ├── health_tools.py          # Read-only System/HA health tools
-│   └── remediation_tools.py     # Approval-gated write & backup tools
+│   └── remediation_tools.py     # Change proposals & backup (no write tools)
 ├── docs/
 │   └── images/
 │       ├── multi_agent_architecture.jpg  # Multi-Agent Operations Architecture diagram

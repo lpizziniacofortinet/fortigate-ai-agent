@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.schemas import utc_now_iso
 from fortigate_client import FortiGateClient
-from write_authorization import WriteAuthorizationController
+from write_authorization import ChangeProposal, WriteAuthorizationController
 
 logger = logging.getLogger("FortiGateCore.Context")
 
@@ -32,6 +32,8 @@ class InvestigationContext:
         self._cache: Dict[Tuple[str, str], Any] = {}
         self._lock = threading.RLock()
         self.trace_events: List[Dict[str, Any]] = []
+        # Changes proposed by the RemediationAgent, awaiting an operator decision
+        self.proposals: Dict[str, ChangeProposal] = {}
 
     def get_or_fetch(self, cache_key: str, fetcher: Callable[[], Any], cache_scope: str = "") -> Any:
         """
