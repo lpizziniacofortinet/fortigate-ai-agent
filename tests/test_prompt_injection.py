@@ -60,6 +60,8 @@ class TestUntrustedTelemetryHardening(unittest.TestCase):
         fake_client = MagicMock(spec=FortiGateClient)
         fake_client.enable_write_actions = True
         fake_client.vdom = "root"
+        fake_client.host = "10.0.0.1"
+        fake_client.mock = False
         fake_client.get_firewall_policies.return_value = {
             "status": "success",
             "results": [{

@@ -14,6 +14,8 @@ class ToolCapability(str, Enum):
     THREAT_READ = "threat_read"
     HEALTH_READ = "health_read"
     BACKUP_READ = "backup_read"
+    CHANGE_PROPOSE = "change_propose"
+    # Reserved: no tool may carry it and no agent may hold it. Writes go through WriteExecutor only.
     REMEDIATION_WRITE = "remediation_write"
 
 
@@ -35,6 +37,11 @@ class ToolCatalog:
     """
 
     def __init__(self, specs: List[ToolSpec]):
+        for spec in specs:
+            if spec.is_write or spec.capability == ToolCapability.REMEDIATION_WRITE:
+                raise PermissionError(
+                    f"Tool '{spec.name}' writes to the FortiGate. Models may only propose changes (propose_change)."
+                )
         self._specs: List[ToolSpec] = list(specs)
 
     @classmethod
@@ -70,19 +77,21 @@ class ToolCatalog:
     ) -> List[Callable[..., Any]]:
         """
         Binds and returns callables permitted for `role` and `capabilities`.
-        Raises PermissionError if any non-remediation role requests write tools.
+        Raises PermissionError if any role requests write tools, or a diagnostic role requests proposals.
         """
-        if role != AgentRole.REMEDIATION and ToolCapability.REMEDIATION_WRITE in capabilities:
+        if ToolCapability.REMEDIATION_WRITE in capabilities:
             raise PermissionError(
                 f"Least-privilege violation: role '{role.value}' is not permitted to bind REMEDIATION_WRITE tools."
+            )
+        if role != AgentRole.REMEDIATION and ToolCapability.CHANGE_PROPOSE in capabilities:
+            raise PermissionError(
+                f"Least-privilege violation: role '{role.value}' is not permitted to propose changes."
             )
 
         bound: List[Callable[..., Any]] = []
         seen_names: Set[str] = set()
         for spec in self._specs:
             if spec.capability not in capabilities:
-                continue
-            if spec.is_write and role != AgentRole.REMEDIATION:
                 continue
             if spec.name in seen_names:
                 continue

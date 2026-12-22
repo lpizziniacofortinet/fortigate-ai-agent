@@ -5,6 +5,7 @@ import unittest
 import agent
 from core.context import InvestigationContext
 from core.policy_engine import PolicyViolationError
+from core.write_actions import WRITE_ACTIONS
 from fortigate_client import FortiGateClient
 from tests.test_live_api_contract import FakeFortiGate, live_client, ok
 from tools.remediation_tools import get_remediation_tool_specs
@@ -39,14 +40,19 @@ class TestPolicyGate(unittest.TestCase):
         self.assertEqual(agent.toggle_interface("port2", "up")["status"], "success")
         self.assertEqual(len(self.prompts), 1)
 
-    def test_remediation_agent_tools_are_gated_too(self):
+    def test_remediation_agent_proposals_are_gated_too(self):
         client = FortiGateClient("", "", mock=True, enable_write_actions=True, backup_before_write=False)
         context = InvestigationContext(client, auth_controller=self.approve_all)
-        tools = {spec.name: spec.builder(context) for spec in get_remediation_tool_specs()}
-        for name, args in DENIED:
-            with self.subTest(tool=name, args=args), self.assertRaises(PolicyViolationError):
-                tools[name](*args)
-        self.assertEqual(self.prompts, [])
+        propose = {s.name: s.builder(context) for s in get_remediation_tool_specs()}["propose_change"]
+        for action, args in DENIED:
+            spec = WRITE_ACTIONS[action]
+            params = dict(zip([*spec.required, *spec.optional], args))
+            target = spec.format_target(args[0])
+            with self.subTest(action=action, args=args):
+                res = propose(action, target, params)
+                self.assertEqual((res["status"], res["executed"]), ("denied", False))
+                self.assertNotIn("does not match", str(res["violations"]))
+        self.assertEqual((self.prompts, context.proposals), ([], {}))
 
     def test_live_write_reports_post_change_verification(self):
         FakeFortiGate({"/monitor/user/banned": ok([])}).install(self)

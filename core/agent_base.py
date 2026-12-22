@@ -27,7 +27,7 @@ class BaseAgent(ABC):
     """
     Abstract base class for all specialist agents and the orchestrator.
     Enforces:
-    - Least-privilege capability scoping (diagnostic agents and orchestrator cannot hold write tools).
+    - Least-privilege capability scoping (no agent can hold write tools; only REMEDIATION may propose changes).
     - Structured AgentResult JSON output with explicit unknown/error fallbacks.
     - Correlation-ID trace logging and bounded async execution with timeouts.
     """
@@ -43,8 +43,8 @@ class BaseAgent(ABC):
         model_registry: Optional[ModelRegistry] = None,
         tool_catalog: Optional[ToolCatalog] = None,
     ):
-        # Hard least-privilege invariant: only REMEDIATION role may request write capabilities
-        if self.role != AgentRole.REMEDIATION and ToolCapability.REMEDIATION_WRITE in self.allowed_capabilities:
+        # Hard least-privilege invariant: no model-driven agent may hold write capabilities
+        if ToolCapability.REMEDIATION_WRITE in self.allowed_capabilities:
             raise PermissionError(
                 f"Least-privilege violation: agent '{self.name}' (role={self.role.value}) "
                 "cannot be granted REMEDIATION_WRITE capability."

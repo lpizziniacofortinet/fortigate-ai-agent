@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 import logging
 import warnings
 from urllib.parse import quote
@@ -16,6 +17,14 @@ logger = logging.getLogger("FortiGateClient")
 class TLSVerificationError(RuntimeError):
     """Raised when HTTPS TLS certificate verification fails against the FortiGate."""
     pass
+
+
+class WriteOutcomeUnknownError(ConnectionError):
+    """
+    A write request may have reached the FortiGate, but no usable answer came back.
+    The change may or may not be active: read the state back before doing anything else,
+    and never repeat the request blindly.
+    """
 
 
 class BackupRequiredError(RuntimeError):
@@ -205,67 +214,30 @@ class FortiGateClient:
             logger.error(f"Error calling raw endpoint {url}: {e}")
             raise ConnectionError(f"Failed to retrieve raw data from FortiGate at {self.host}: {e}")
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=1, max=4),
-        retry=retry_if_exception_type((requests.exceptions.RequestException, ConnectionError)),
-        reraise=True
-    )
+    _WRITE_RATE_LIMIT_ATTEMPTS = 3
+
     def _put(self, path: str, json_data: Dict[str, Any], params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Helper to send PUT requests to the FortiGate API."""
-        if not self.enable_write_actions:
-            raise PermissionError(
-                "Write/Mitigation actions are currently disabled. Enable ENABLE_WRITE_ACTIONS in your config to proceed."
-            )
+        """Sends one PUT request. See _send_write for its failure semantics."""
+        return self._send_write(requests.put, "PUT", path, json_data, params)
 
-        if self.mock:
-            raise NotImplementedError("Direct REST API call not supported in mock mode.")
-
-        url = f"{self.base_url}{path}"
-        req_params = params.copy() if params else {}
-        if self.vdom and "vdom" not in req_params:
-            req_params["vdom"] = self.vdom
-
-        verify_path = self._resolve_ssl_verify()
-
-        try:
-            logger.info(f"Sending PUT request to {url} (params: {req_params}, verify: {verify_path})")
-            with warnings.catch_warnings():
-                if verify_path is False:
-                    warnings.simplefilter("ignore", urllib3.exceptions.InsecureRequestWarning)
-                response = requests.put(
-                    url,
-                    headers=self.headers,
-                    params=req_params,
-                    json=json_data,
-                    verify=verify_path,
-                    timeout=10
-                )
-            if response.status_code == 429:
-                logger.warning("API rate limit hit (429). Retrying...")
-                response.raise_for_status()
-                
-            response.raise_for_status()
-            return response.json()
-        except requests.exceptions.SSLError as e:
-            self._raise_tls_error(url, e)
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Error calling endpoint {url}: {e}")
-            raise ConnectionError(f"Failed to modify FortiGate configuration at {self.host}: {e}")
-
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=1, max=4),
-        retry=retry_if_exception_type((requests.exceptions.RequestException, ConnectionError)),
-        reraise=True
-    )
     def _post(self, path: str, json_data: Dict[str, Any], params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Helper to send POST requests to the FortiGate API."""
+        """Sends one POST request. See _send_write for its failure semantics."""
+        return self._send_write(requests.post, "POST", path, json_data, params)
+
+    def _send_write(
+        self, send, method: str, path: str, json_data: Dict[str, Any], params: Optional[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """
+        Sends a write request without ever repeating one that FortiOS may have processed.
+
+        - HTTP 429: rejected before processing, so it is retried (bounded).
+        - Could not connect, or HTTP 4xx: definitely not applied -> ConnectionError.
+        - Timeout, reset, HTTP 5xx or unreadable answer: may be applied -> WriteOutcomeUnknownError.
+        """
         if not self.enable_write_actions:
             raise PermissionError(
                 "Write/Mitigation actions are currently disabled. Enable ENABLE_WRITE_ACTIONS in your config to proceed."
             )
-
         if self.mock:
             raise NotImplementedError("Direct REST API call not supported in mock mode.")
 
@@ -273,33 +245,74 @@ class FortiGateClient:
         req_params = params.copy() if params else {}
         if self.vdom and "vdom" not in req_params:
             req_params["vdom"] = self.vdom
-
         verify_path = self._resolve_ssl_verify()
 
+        for attempt in range(1, self._WRITE_RATE_LIMIT_ATTEMPTS + 1):
+            logger.info(f"Sending {method} request to {url} (params: {req_params}, verify: {verify_path})")
+            try:
+                with warnings.catch_warnings():
+                    if verify_path is False:
+                        warnings.simplefilter("ignore", urllib3.exceptions.InsecureRequestWarning)
+                    response = send(
+                        url,
+                        headers=self.headers,
+                        params=req_params,
+                        json=json_data,
+                        verify=verify_path,
+                        timeout=10,
+                        # A redirect could replay the request against another URL
+                        allow_redirects=False,
+                    )
+            except requests.exceptions.SSLError as e:
+                if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                    self._raise_tls_error(url, e)
+                # The TLS session may also have dropped after the request was sent
+                raise WriteOutcomeUnknownError(
+                    f"TLS connection failed during {method} {path}; it may have been applied: {self._sanitize_error_text(str(e))}"
+                ) from e
+            except requests.exceptions.RequestException as e:
+                detail = self._sanitize_error_text(str(e))
+                if self._failed_before_sending(e):
+                    raise ConnectionError(
+                        f"Could not connect to FortiGate at {self.host}; {method} {path} was not sent: {detail}"
+                    ) from e
+                raise WriteOutcomeUnknownError(
+                    f"No answer to {method} {path} from FortiGate at {self.host}; it may have been applied: {detail}"
+                ) from e
+
+            if response.status_code != 429 or attempt == self._WRITE_RATE_LIMIT_ATTEMPTS:
+                break
+            logger.warning("API rate limit hit (429); the write was not processed. Retrying...")
+            time.sleep(min(2 ** (attempt - 1), 4))
+
+        code = response.status_code
+        if code >= 500:
+            raise WriteOutcomeUnknownError(
+                f"FortiGate answered HTTP {code} to {method} {path}; it may have been applied "
+                f"({self._sanitize_error_text(response.text)[:200]})"
+            )
+        if code >= 300:
+            raise ConnectionError(
+                f"FortiGate rejected {method} {path} with HTTP {code}; it was not applied "
+                f"({self._sanitize_error_text(response.text)[:200]})"
+            )
         try:
-            logger.info(f"Sending POST request to {url} (params: {req_params}, verify: {verify_path})")
-            with warnings.catch_warnings():
-                if verify_path is False:
-                    warnings.simplefilter("ignore", urllib3.exceptions.InsecureRequestWarning)
-                response = requests.post(
-                    url,
-                    headers=self.headers,
-                    params=req_params,
-                    json=json_data,
-                    verify=verify_path,
-                    timeout=10
-                )
-            if response.status_code == 429:
-                logger.warning("API rate limit hit (429). Retrying...")
-                response.raise_for_status()
-                
-            response.raise_for_status()
-            return response.json()
-        except requests.exceptions.SSLError as e:
-            self._raise_tls_error(url, e)
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Error calling endpoint {url}: {e}")
-            raise ConnectionError(f"Failed to execute action on FortiGate at {self.host}: {e}")
+            body = response.json()
+        except ValueError as e:
+            raise WriteOutcomeUnknownError(f"Unreadable HTTP {code} answer to {method} {path}; it may have been applied.") from e
+        if not isinstance(body, dict):
+            raise WriteOutcomeUnknownError(f"Unexpected HTTP {code} answer to {method} {path}; it may have been applied.")
+        if body.get("status") == "error":
+            raise ConnectionError(f"FortiGate rejected {method} {path}: {self._sanitize_error_text(str(body))[:200]}")
+        return body
+
+    @staticmethod
+    def _failed_before_sending(exc: requests.exceptions.RequestException) -> bool:
+        """True only if no connection was established, so FortiOS cannot have received the request."""
+        if isinstance(exc, requests.exceptions.ConnectTimeout):
+            return True
+        reason = getattr(exc.args[0], "reason", None) if exc.args else None
+        return isinstance(reason, urllib3.exceptions.NewConnectionError)
 
     def get_system_status(self) -> Dict[str, Any]:
         """Retrieves system status including hostname, version, serial number, and uptime."""
@@ -1356,10 +1369,16 @@ class FortiGateClient:
             try:
                 self._post("/monitor/vpn/ssl/delete", json_data={"type": "websession", "index": index})
                 done.append(index)
+            except WriteOutcomeUnknownError as e:
+                failed.append({"index": index, "outcome": "unknown", "error": str(e)})
             except Exception as e:
-                failed.append({"index": index, "error": self._sanitize_error_text(str(e))})
+                failed.append({"index": index, "outcome": "not_applied", "error": self._sanitize_error_text(str(e))})
+        if any(f["outcome"] == "unknown" for f in failed):
+            status = "unknown"
+        else:
+            status = "success" if not failed else ("partial" if done else "error")
         return {
-            "status": "success" if not failed else ("partial" if done else "error"),
+            "status": status,
             "message": f"Disconnected {len(done)} of {len(indexes)} SSL-VPN session(s) for user '{username}'.",
             "disconnected_sessions": done,
             "failed_sessions": failed,
