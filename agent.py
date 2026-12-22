@@ -231,7 +231,9 @@ def get_system_logs(log_type: str = "event", limit: int = 15) -> Dict[str, Any]:
     Get recent system/event/traffic/security logs from the FortiGate unit.
     
     Parameters:
-    - log_type: The category of logs (typically 'event', 'traffic', or 'security'). Defaults to 'event'.
+    - log_type: 'event' for all system events (default), or one area: 'system', 'vpn', 'user', 'router', 'ha'.
+      'traffic' is traffic through the firewall, 'local-traffic' is to or from the firewall itself, and
+      'security' is UTM logs. Prefer the specific area when investigating one: other events can crowd it out of 'event'.
     - limit: The maximum number of log messages to retrieve. Defaults to 15.
     
     Returns a list of event logs with timestamps, levels (warning, info, notice), subtypes, and messages.

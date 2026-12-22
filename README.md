@@ -183,7 +183,7 @@ The agent communicates with the standard FortiOS REST API (`/api/v2`) and implem
 - **ARP Table**: `GET /api/v2/monitor/network/arp` (falls back to `GET /api/v2/monitor/system/arp` for Layer 2 MAC mappings)
 - **DHCP Leases**: `GET /api/v2/monitor/system/dhcp` (falls back to `GET /api/v2/monitor/system/dhcp/status` for active IP allocations)
 - **Configuration Backup**: `GET /api/v2/monitor/system/config/backup` (full system configuration snapshot)
-- **Event Logs**: `GET /api/v2/log/memory/{category}` (falls back to `GET /api/v2/log/disk/{category}`), e.g. `event/system`, `event/vpn`, `traffic/forward`
+- **Event Logs**: `GET /api/v2/log/memory/{category}` (falls back to `GET /api/v2/log/disk/{category}`), e.g. `event/system`, `event/vpn`, `traffic/forward`. A `filter=subtype==...` is sent because the path alone does not filter
 
 For authentication, the client utilizes the secure **`Authorization: Bearer <API-TOKEN>`** HTTP header conforming to modern FortiOS standards (v7.2.x, v7.4.x, v7.6.x+).
 
@@ -197,7 +197,7 @@ The AI Agent exposes 26 Python function-calling tools (`FORTIGATE_TOOLS`) regist
 
 | Tool Name | Parameters | Description / Telemetry Gathered |
 | :--- | :--- | :--- |
-| **`run_security_audit`** | _None_ | Executes full FortiOS Security Posture & CIS Hardening Benchmark Audit, computing the 0-100 score, letter grade (A-F), policy shadowing conflicts, and automated CLI hardening playbook. Checks whose data cannot be read are reported as `UNKNOWN`: the grade becomes `INCOMPLETE` and the score an upper bound (no score at all if nothing could be read). |
+| **`run_security_audit`** | _None_ | Executes full FortiOS Security Posture & CIS Hardening Benchmark Audit, computing the 0-100 score, letter grade (A-F), policy shadowing conflicts, and automated CLI hardening playbook. Checks whose data cannot be read are reported as `UNKNOWN`: the grade becomes `INCOMPLETE` and the score an upper bound (no score at all if nothing could be read). Features that are not in use are `N/A`: neither passed nor scored. |
 | **`get_system_status`** | _None_ | Retrieves hostname, firmware version, build number, serial number, uptime, HA cluster role, and operation mode. |
 | **`get_system_resources`** | _None_ | Retrieves CPU utilization (%), memory usage (%), active and maximum concurrent sessions, and disk usage. |
 | **`get_top_sessions`** | `limit` (int, default: `10`), `sort_by` (str, default: `"bytes"`) | Retrieves active firewall session table entries, sorted by bandwidth consumption (`bytes`), packets, or duration, plus top talker sources/destinations. |

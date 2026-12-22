@@ -35,6 +35,16 @@ class TestRecordedFixtures(unittest.TestCase):
                     except ConnectionError:
                         pass  # the device itself refused this request
 
+    def test_log_entries_are_unique_and_of_the_requested_kind(self):
+        for directory in RECORDINGS:
+            for log_type, subtype in (("event", None), ("vpn", "vpn"), ("traffic", "forward")):
+                with self.subTest(recording=directory.name, log_type=log_type):
+                    entries = ReplayClient(directory).get_system_logs(log_type, 5)["results"]
+                    keys = [json.dumps({k: v for k, v in e.items() if k != "_metadata"}, sort_keys=True) for e in entries]
+                    self.assertEqual(len(keys), len(set(keys)))
+                    if subtype:
+                        self.assertLessEqual({e["subtype"] for e in entries}, {subtype})
+
     def test_audit_understands_everything_the_device_answered(self):
         for directory in RECORDINGS:
             client = ReplayClient(directory)
