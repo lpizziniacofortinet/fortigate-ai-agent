@@ -2,8 +2,9 @@
 
 from typing import Any, Callable, Dict, List
 
-from agent import wrap_untrusted_tool_output
+from agent import get_policy_engine, wrap_untrusted_tool_output
 from core.context import InvestigationContext
+from core.policy_engine import PolicyViolationError
 from tools.registry import ToolCapability, ToolSpec
 
 
@@ -20,6 +21,14 @@ def _authorize(
             "Write/Mitigation actions are currently disabled. Set ENABLE_WRITE_ACTIONS=True "
             "or use --enable-write."
         )
+    decision = get_policy_engine().evaluate(
+        action=action, target=target, vdom=context.vdom, parameters=parameters, device=context.device
+    )
+    if not decision.allowed:
+        context.record_trace(
+            "policy_denied", {"action": action, "target": target, "violations": decision.violations}
+        )
+        raise PolicyViolationError(decision)
     proposal = context.auth_controller.create_proposal(
         action=action,
         target=target,

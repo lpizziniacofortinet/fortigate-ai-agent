@@ -5,6 +5,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from config import Config
+from core.policy_engine import DeterministicPolicyEngine, PolicyViolationError
 from fortigate_client import FortiGateClient
 from write_authorization import (
     ApprovalToken,
@@ -30,6 +31,7 @@ class DiagnosticReport(BaseModel):
 # Global reference to the initialized FortiGateClient and WriteAuthorizationController
 _client: Optional[FortiGateClient] = None
 _auth_controller: WriteAuthorizationController = WriteAuthorizationController()
+_policy_engine: DeterministicPolicyEngine = DeterministicPolicyEngine()
 
 
 def get_fg_client() -> FortiGateClient:
@@ -49,6 +51,11 @@ def set_write_auth_controller(controller: WriteAuthorizationController) -> None:
     """Sets the active centralized WriteAuthorizationController."""
     global _auth_controller
     _auth_controller = controller
+
+
+def get_policy_engine() -> DeterministicPolicyEngine:
+    """Returns the deterministic policy engine every write must pass before approval is requested."""
+    return _policy_engine
 
 
 UNTRUSTED_EVIDENCE_START = "<<<BEGIN_UNTRUSTED_FORTIGATE_EVIDENCE>>>"
@@ -100,13 +107,21 @@ def _authorize_write(
 ) -> ChangeProposal:
     """
     Centralized write pre-authorization gate for all agent remediation tools.
-    Enforces ENABLE_WRITE_ACTIONS and explicit proposal-bound approval (never bypassed in non-TTY mode).
+    Enforces ENABLE_WRITE_ACTIONS, then DeterministicPolicyEngine, then explicit proposal-bound
+    approval (never bypassed in non-TTY mode). Operator approval cannot override a policy denial.
     """
     if not client.enable_write_actions:
         raise PermissionError(
             "Write/Mitigation actions are currently disabled. Set ENABLE_WRITE_ACTIONS=True in .env "
             "or use the --enable-write CLI flag, and ensure your API key has write permissions."
         )
+
+    decision = get_policy_engine().evaluate(
+        action=action, target=target, vdom=client.vdom, parameters=parameters
+    )
+    if not decision.allowed:
+        logger.warning(f"Policy engine denied '{action}' on '{target}': {decision.reason}")
+        raise PolicyViolationError(decision)
 
     controller = get_write_auth_controller()
     proposal = controller.create_proposal(
@@ -120,6 +135,24 @@ def _authorize_write(
     )
     controller.authorize(proposal)
     return proposal
+
+
+def _with_verification(client: FortiGateClient, proposal: ChangeProposal, result: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Attaches read-after-write verification to a live write result. Dry runs change nothing and
+    Mock Mode has no mutable device state, so neither is verified.
+    """
+    if client.mock or result.get("status") == "dry_run":
+        return result
+    from core.context import InvestigationContext
+    from core.verification import PostChangeVerifier
+
+    outcome = PostChangeVerifier().verify(proposal, InvestigationContext(fg_client=client))
+    logger.info(f"Post-change verification for '{proposal.action}' on '{proposal.target}': {outcome.status.value}")
+    return {
+        **result,
+        "post_change_verification": wrap_untrusted_tool_output("post_change_verification", outcome.to_dict()),
+    }
 
 # =====================================================================
 # Tools for the Gemini Agent (with docstrings for the LLM to inspect)
@@ -215,7 +248,7 @@ def reset_vpn_tunnel(p1_name: str) -> Dict[str, Any]:
     - p1_name: The Phase 1 configuration name of the VPN tunnel to reset.
     """
     client = get_fg_client()
-    _authorize_write(
+    proposal = _authorize_write(
         client=client,
         action="reset_vpn_tunnel",
         target=p1_name,
@@ -224,7 +257,7 @@ def reset_vpn_tunnel(p1_name: str) -> Dict[str, Any]:
         proposed_state={"tunnel": p1_name, "operation": "reset_phase1"},
         risk="high",
     )
-    return client.reset_vpn_tunnel(p1_name=p1_name)
+    return _with_verification(client, proposal, client.reset_vpn_tunnel(p1_name=p1_name))
 
 def toggle_interface(interface_name: str, status: str) -> Dict[str, Any]:
     """
@@ -236,7 +269,7 @@ def toggle_interface(interface_name: str, status: str) -> Dict[str, Any]:
     - status: Target status, must be 'up' or 'down'.
     """
     client = get_fg_client()
-    _authorize_write(
+    proposal = _authorize_write(
         client=client,
         action="toggle_interface",
         target=interface_name,
@@ -245,7 +278,7 @@ def toggle_interface(interface_name: str, status: str) -> Dict[str, Any]:
         proposed_state={"interface": interface_name, "status": status},
         risk="high",
     )
-    return client.toggle_interface(interface_name=interface_name, status=status)
+    return _with_verification(client, proposal, client.toggle_interface(interface_name=interface_name, status=status))
 
 def add_static_route(destination: str, gateway: str, interface: str) -> Dict[str, Any]:
     """
@@ -258,7 +291,7 @@ def add_static_route(destination: str, gateway: str, interface: str) -> Dict[str
     - interface: Output interface device name (e.g. 'port1').
     """
     client = get_fg_client()
-    _authorize_write(
+    proposal = _authorize_write(
         client=client,
         action="add_static_route",
         target=destination,
@@ -267,7 +300,7 @@ def add_static_route(destination: str, gateway: str, interface: str) -> Dict[str
         proposed_state={"destination": destination, "gateway": gateway, "interface": interface},
         risk="high",
     )
-    return client.add_static_route(destination=destination, gateway=gateway, interface=interface)
+    return _with_verification(client, proposal, client.add_static_route(destination=destination, gateway=gateway, interface=interface))
 
 def get_bgp_neighbors() -> Dict[str, Any]:
     """
@@ -319,7 +352,7 @@ def toggle_firewall_policy(policy_id: int, status: str) -> Dict[str, Any]:
     - status: Target status, must be 'enable' or 'disable'.
     """
     client = get_fg_client()
-    _authorize_write(
+    proposal = _authorize_write(
         client=client,
         action="toggle_firewall_policy",
         target=f"policy:{policy_id}",
@@ -328,7 +361,7 @@ def toggle_firewall_policy(policy_id: int, status: str) -> Dict[str, Any]:
         proposed_state={"policy_id": policy_id, "status": status},
         risk="high",
     )
-    return client.toggle_firewall_policy(policy_id=policy_id, status=status)
+    return _with_verification(client, proposal, client.toggle_firewall_policy(policy_id=policy_id, status=status))
 
 def apply_policy_hardening(policy_id: int) -> Dict[str, Any]:
     """
@@ -339,7 +372,7 @@ def apply_policy_hardening(policy_id: int) -> Dict[str, Any]:
     - policy_id: The numerical ID of the firewall security policy to harden (e.g. 2, 3, 4, 5).
     """
     client = get_fg_client()
-    _authorize_write(
+    proposal = _authorize_write(
         client=client,
         action="apply_policy_hardening",
         target=f"policy:{policy_id}",
@@ -348,7 +381,7 @@ def apply_policy_hardening(policy_id: int) -> Dict[str, Any]:
         proposed_state={"policy_id": policy_id, "utm_status": "enable", "logtraffic": "all"},
         risk="high",
     )
-    return client.apply_policy_hardening(policy_id=policy_id)
+    return _with_verification(client, proposal, client.apply_policy_hardening(policy_id=policy_id))
 
 def disconnect_ssl_vpn_user(username: str) -> Dict[str, Any]:
     """
@@ -359,7 +392,7 @@ def disconnect_ssl_vpn_user(username: str) -> Dict[str, Any]:
     - username: The SSL-VPN user account name to terminate (e.g. 'jdoe').
     """
     client = get_fg_client()
-    _authorize_write(
+    proposal = _authorize_write(
         client=client,
         action="disconnect_ssl_vpn_user",
         target=username,
@@ -368,7 +401,7 @@ def disconnect_ssl_vpn_user(username: str) -> Dict[str, Any]:
         proposed_state={"ssl_vpn_user": username, "connected": False},
         risk="medium",
     )
-    return client.disconnect_ssl_vpn_user(username=username)
+    return _with_verification(client, proposal, client.disconnect_ssl_vpn_user(username=username))
 
 def get_vdom_list() -> Dict[str, Any]:
     """
@@ -440,11 +473,11 @@ def quarantine_ip_address(ip_address: str, duration_seconds: int = 3600, reason:
     
     Parameters:
     - ip_address: The target IPv4 or IPv6 address to quarantine (e.g. '198.51.100.99').
-    - duration_seconds: Ban duration in seconds (default: 3600 = 1 hour, 0 for permanent).
+    - duration_seconds: Ban duration in seconds (default: 3600 = 1 hour). Permanent bans (0) are denied by policy.
     - reason: Context or explanation for why the IP is being quarantined.
     """
     client = get_fg_client()
-    _authorize_write(
+    proposal = _authorize_write(
         client=client,
         action="quarantine_ip_address",
         target=ip_address,
@@ -453,7 +486,7 @@ def quarantine_ip_address(ip_address: str, duration_seconds: int = 3600, reason:
         proposed_state={"ip_address": ip_address, "quarantined": True, "duration_seconds": duration_seconds},
         risk="critical",
     )
-    return client.quarantine_ip_address(ip_address=ip_address, duration_seconds=duration_seconds, reason=reason)
+    return _with_verification(client, proposal, client.quarantine_ip_address(ip_address=ip_address, duration_seconds=duration_seconds, reason=reason))
 
 def run_security_audit() -> Dict[str, Any]:
     """
@@ -541,7 +574,9 @@ When responding to requests:
 3. You have access to active configuration write tools: `reset_vpn_tunnel`, `toggle_interface`, `add_static_route`, `toggle_firewall_policy`, `disconnect_ssl_vpn_user`, `quarantine_ip_address`, and `backup_configuration`.
    - If an attack or malicious source IP is identified, propose quarantining the threat using `quarantine_ip_address`.
    - BEFORE invoking any write action, explain to the user exactly what you propose to do.
-   - If the client fails with a PermissionError, explain to the user that write/mitigation actions are disabled (they must set `ENABLE_WRITE_ACTIONS=True` in their environment or .env file) or that their FortiGate REST API token lacks write permissions. Suggest equivalent CLI commands they can execute manually.
+   - If a write is denied by the Policy Engine, report the reason. Approval cannot override it, so do not retry it or suggest a workaround.
+   - After a live write, report `post_change_verification`. Never claim success when its status is `failed` or `unknown`.
+   - If the client fails with any other PermissionError, explain to the user that write/mitigation actions are disabled (they must set `ENABLE_WRITE_ACTIONS=True` in their environment or .env file) or that their FortiGate REST API token lacks write permissions. Suggest equivalent CLI commands they can execute manually.
 4. Be professional, structured, and clear. Format your reports and answers with Markdown tables, bold key metrics, and bulleted lists.
 5. When identifying issues, always provide logical troubleshooting steps or CLI commands to fix them (e.g., "diagnose vpn ike gateway list" or "get router info routing-table all").
 """
