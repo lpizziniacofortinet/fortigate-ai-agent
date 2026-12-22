@@ -102,6 +102,8 @@ class Sanitizer:
         self.replaced: Set[str] = set()
         self.kept: Set[str] = set()
         self.kept_keys: Set[str] = set()
+        # Replaced values that identify something even when they appear as a plain number
+        self.identifying: Set[str] = set()
 
     def _placeholder(self, kind: str, original: str, make) -> Any:
         key = (kind, original)
@@ -109,6 +111,8 @@ class Sanitizer:
             self._counts[kind] = self._counts.get(kind, 0) + 1
             self._map[key] = make(self._counts[kind])
             self.replaced.add(original)
+            if kind == "asn":
+                self.identifying.add(original)
         return self._map[key]
 
     def _keep(self, value: str) -> str:
@@ -152,9 +156,10 @@ class Sanitizer:
         return "".join(out) if found else None
 
     def text(self, value: str, field: str = "", envelope: bool = False) -> str:
-        if self.SECRET_FIELD.search(field):
+        if self.SECRET_FIELD.search(field) and field != "q_origin_key":  # q_origin_key is an object name or ID
             if value:
                 self.replaced.add(value)
+                self.identifying.add(value)
             return "REDACTED" if value else ""
         if value in self.COMMON_VALUES or self.DEFAULT_INTERFACE.fullmatch(value):
             return self._keep(value)
@@ -201,7 +206,8 @@ class Sanitizer:
             return [self._value(path, v, field, depth) for v in value[:limit]]
         if field in self.ASN_FIELDS and isinstance(value, int) and value:
             return self._placeholder("asn", str(value), lambda n: 64511 + n)
-        if (self.SECRET_FIELD.search(field) or field in self.LOCATION_FIELDS) and isinstance(value, (int, float)) and not isinstance(value, bool):
+        secret = self.SECRET_FIELD.search(field) and field != "q_origin_key"
+        if (secret or field in self.LOCATION_FIELDS) and isinstance(value, (int, float)) and not isinstance(value, bool):
             return 0
         return value
 
@@ -216,26 +222,73 @@ class Sanitizer:
                 key, quoted, plain = match.groups()
                 value = quoted if quoted is not None else plain
                 harmless_number = value.isdigit() and not self.IDENTITY_FIELD.search(key) and key not in self.ASN_FIELDS
+                if value.isdigit() and not harmless_number:
+                    self.identifying.add(value)
                 clean = value if harmless_number else self.text(value, key)
                 fields.append(f'{key}="{clean}"' if quoted is not None else f"{key}={clean}")
             if fields:
                 lines.append(" ".join(fields))
         return "\n".join(lines) + ("\n" if lines else "")
 
-    def check(self, output: str, always_forbidden: Set[str]) -> None:
-        """Raises if a replaced value is still present. Plain dictionary words cannot be told apart, so they are skipped."""
-        suspects = {v for v in self.replaced if len(v) >= 5 and re.search(r"[^A-Za-z]", v)} | always_forbidden
+    def finalize(self, documents: Dict[str, Any], allowed_fields: Set[str] = frozenset()) -> Dict[str, Any]:
+        """
+        Second pass, once every value to replace is known. A replaced value that was kept somewhere
+        else is replaced there too. A dict key is different: it may be a name, but also a FortiOS
+        field that happens to equal some text, so it is reported for a person to decide.
+        """
         placeholders = {str(v) for v in self._map.values()}
-        leaked = [
-            # A name kept as a dict key but replaced elsewhere is an unlisted NAME_KEYED response
-            v for v in suspects - placeholders - self.kept
-            if v and re.search(rf"(?<![\w.]){re.escape(json.dumps(v)[1:-1])}(?![\w.])", output)
-        ]
-        if leaked:
+        # Short values and plain words match by coincidence too often to act on
+        suspects = {v for v in self.replaced if len(v) >= 5 and re.search(r"[^A-Za-z]", v)} - placeholders
+        exact_only = {v for v in suspects if v in self.kept}
+        within = [re.compile(rf"(?<![\w.]){re.escape(v)}(?![\w.])") for v in suspects - exact_only]
+        problems: Dict[str, str] = {}
+
+        def scrub_text(value: str) -> str:
+            if value.isdigit():
+                return "0" if value in self.identifying else value
+            if value in placeholders or value in exact_only:
+                return value
+            if value in suspects or any(p.search(value) for p in within):
+                self.kept.discard(value)
+                return "text-removed"
+            return value
+
+        def scrub_key(key: str, location: str) -> str:
+            if key in suspects and key not in allowed_fields:
+                problems.setdefault(key, location)
+            return key
+
+        def walk(value: Any, location: str) -> Any:
+            if isinstance(value, dict):
+                return {scrub_key(k, location): walk(v, f"{location}.{'?' if k in suspects else k}") for k, v in value.items()}
+            if isinstance(value, list):
+                return [walk(v, f"{location}[]") for v in value]
+            if isinstance(value, str):
+                return scrub_text(value)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and str(value) in self.identifying:
+                return 0
+            return value
+
+        def walk_log(text: str, location: str) -> str:
+            def field(match):
+                key, quoted, plain = match.groups()
+                scrub_key(key, location)
+                clean = scrub_text(quoted if quoted is not None else plain)
+                return f'{key}="{clean}"' if quoted is not None else f"{key}={clean}"
+            return self.LOG_FIELD.sub(field, text)
+
+        result = {
+            path: walk_log(doc, path) if isinstance(doc, str) else walk(doc, path) for path, doc in documents.items()
+        }
+        if problems:
             raise SensitiveDataError(
-                f"{len(leaked)} value(s) survived sanitizing, nothing was written. "
-                "Please report which response field they came from; do not share the values themselves."
+                "Nothing was written: text that was replaced elsewhere is also used as a field name.\n"
+                + "\n".join(f"  '{key}'  in  {location}" for key, location in sorted(problems.items()))
+                + "\n\nIf it is a FortiOS field name, run the command again with:  "
+                + " ".join(f"--allow-field {key}" for key in sorted(problems))
+                + "\nIf somebody chose that name (interface, VDOM, tunnel...), do not allow it. Report only the part after 'in'."
             )
+        return result
 
 
 class RecordingClient(FortiGateClient):
@@ -315,7 +368,9 @@ class ReplayClient(FortiGateClient):
     _post = _put
 
 
-def record(client: RecordingClient, label: str, root: Path = FIXTURE_ROOT) -> Tuple[Path, Sanitizer, Dict[str, int]]:
+def record(
+    client: RecordingClient, label: str, root: Path = FIXTURE_ROOT, allowed_fields: Set[str] = frozenset()
+) -> Tuple[Path, Sanitizer, Dict[str, int]]:
     """Runs every read method, then writes the sanitized exchanges. Returns (directory, sanitizer, HTTP status by path)."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", label):
         raise ValueError("Label may only contain lowercase letters, digits and '-'. It is published with the fixture.")
@@ -335,19 +390,25 @@ def record(client: RecordingClient, label: str, root: Path = FIXTURE_ROOT) -> Tu
     if not Sanitizer.VERSION.fullmatch(version):
         version = "unknown"
 
+    documents: Dict[str, Any] = {}
+    for path, exchange in client.exchanges.items():
+        if "json" in exchange:
+            documents[path] = sanitizer.body(path, exchange["json"])
+        else:
+            documents[path] = sanitizer.log_text(exchange["text"]) if exchange["http_status"] == 200 else ""
+    documents = sanitizer.finalize(documents, allowed_fields)
+
     files: Dict[str, str] = {}
     for path, exchange in client.exchanges.items():
         clean = {k: exchange[k] for k in ("path", "params", "http_status")}
-        if "json" in exchange:
-            clean["json"] = sanitizer.body(path, exchange["json"])
-        else:
-            clean["text"] = sanitizer.log_text(exchange["text"]) if exchange["http_status"] == 200 else ""
+        clean["json" if "json" in exchange else "text"] = documents[path]
         files[re.sub(r"[^a-z0-9-]+", "_", path.strip("/")) + ".json"] = json.dumps(clean, indent=2, sort_keys=True) + "\n"
 
-    forbidden = {client.host, client.token, str(envelope.get("serial", ""))}
-    if client.vdom != "root":
-        forbidden.add(client.vdom)
-    sanitizer.check("\n".join(files.values()), forbidden)
+    # Independent last check on the exact text to be published
+    published = "\n".join(files.values())
+    for what, value in {"address": client.host, "API token": client.token, "serial number": str(envelope.get("serial", ""))}.items():
+        if value and re.search(rf"(?<![\w.]){re.escape(value)}(?![\w.])", published):
+            raise SensitiveDataError(f"Nothing was written: the unit's {what} is still in the output. Please report this.")
 
     directory = root / f"{version}-{label}"
     if directory.exists():
@@ -364,6 +425,10 @@ def record(client: RecordingClient, label: str, root: Path = FIXTURE_ROOT) -> Tu
 def main() -> int:
     parser = argparse.ArgumentParser(description="Record sanitized FortiOS API fixtures from a LAB FortiGate.")
     parser.add_argument("--label", required=True, help="Published name of the setup, e.g. standalone, ha-pair, multi-vdom")
+    parser.add_argument(
+        "--allow-field", action="append", default=[], metavar="NAME",
+        help="Confirm that NAME is a FortiOS field name, if the recorder asked about it",
+    )
     args = parser.parse_args()
 
     from config import Config
@@ -375,7 +440,7 @@ def main() -> int:
         verify_ssl=Config.VERIFY_SSL, vdom=Config.FORTIGATE_VDOM, ca_bundle=Config.CA_BUNDLE,
     )
     try:
-        directory, sanitizer, statuses = record(client, args.label)
+        directory, sanitizer, statuses = record(client, args.label, allowed_fields=set(args.allow_field))
     except (ConnectionError, OSError, RuntimeError, ValueError) as e:
         print(f"Recording failed: {client._sanitize_error_text(str(e))}", file=sys.stderr)
         return 1

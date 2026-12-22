@@ -124,18 +124,30 @@ class TestFixtureRecorder(unittest.TestCase):
         with self.assertRaises(ValueError):
             record(self.client(), "../Acme", self.root)
 
-    def test_leak_check_refuses_surviving_values(self):
+    def sanitize(self, *bodies, allowed=frozenset()):
         sanitizer = Sanitizer()
-        sanitizer.text("acme-fw-paris")
-        with self.assertRaises(SensitiveDataError) as ctx:
-            sanitizer.check('{"field": "acme-fw-paris"}', set())
-        self.assertNotIn("acme", str(ctx.exception))
+        documents = {f"/r{i}": sanitizer.body(f"/r{i}", ok(b)) for i, b in enumerate(bodies)}
+        return [d["results"] for d in sanitizer.finalize(documents, allowed).values()]
 
-    def test_names_used_as_unexpected_dict_keys_are_caught(self):
-        sanitizer = Sanitizer()
-        out = json.dumps(sanitizer.body("/monitor/new/endpoint", ok({"acme-branch-1": {"name": "acme-branch-1"}})))
-        with self.assertRaises(SensitiveDataError):
-            sanitizer.check(out, set())
+    def test_harmless_number_equal_to_replaced_text_is_kept(self):
+        self.assertEqual(self.sanitize({"speed": "10000"}, {"tx_packets": 10000})[1], {"tx_packets": 10000})
+
+    def test_identifying_numbers_are_removed_everywhere(self):
+        first, second = self.sanitize({"peer_asn_copy": 65123, "count": 7}, {"remote_as": 65123})
+        self.assertEqual(first, {"peer_asn_copy": 0, "count": 7})
+        self.assertNotEqual(second["remote_as"], 65123)
+
+    def test_name_inside_a_kept_value_is_removed_whatever_the_order(self):
+        first, _ = self.sanitize({"logdesc": "tunnel acme-hq down"}, {"name": "acme-hq"})
+        self.assertEqual(first, {"logdesc": "text-removed"})
+
+    def test_names_used_as_unexpected_dict_keys_are_located(self):
+        body = {"items": [{"acme-branch-1": {"name": "acme-branch-1"}}]}
+        with self.assertRaises(SensitiveDataError) as ctx:
+            self.sanitize(body)
+        self.assertIn("'acme-branch-1'  in  /r0.results.items[]\n", str(ctx.exception))
+        self.assertIn("--allow-field acme-branch-1", str(ctx.exception))
+        self.assertIn("acme-branch-1", self.sanitize(body, allowed={"acme-branch-1"})[0]["items"][0])
 
     def test_numeric_identities_secrets_and_locations(self):
         s = Sanitizer()

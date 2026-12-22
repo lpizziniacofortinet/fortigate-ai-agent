@@ -26,7 +26,7 @@ To update a recording, delete its directory and record it again.
 - Text is replaced by placeholders (`text-1`) unless it is a known enumeration, a FortiOS default name, or a date. IP and MAC addresses become documentation or test addresses, passwords and keys become `REDACTED`, and AS numbers become private ones. The same input always gets the same placeholder, so references between objects still work.
 - Counters, ports, timestamps, policy IDs and the FortiOS version are kept.
 - Lists are cut to 25 objects.
-- If a replaced value is still found in the output, nothing is written.
+- A replaced value that shows up again elsewhere is replaced there too. If it is used as a field name, nothing is written and the recorder tells you where it is: confirm a real FortiOS field with `--allow-field NAME`, or report the location if it is a name somebody chose.
 
 Sanitizing is automatic but not infallible, which is why step 3 matters.
 
