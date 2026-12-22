@@ -488,6 +488,9 @@ python3 -m pytest -v
 python3 -m unittest discover -s tests -v
 ```
 
+### Recording a Lab FortiGate
+`python3 -m devtools.fortios_fixtures --label <setup>` records sanitized responses from a lab unit, and `tests/test_recorded_fixtures.py` replays them offline. See [docs/fixtures.md](docs/fixtures.md).
+
 ### Test Coverage Highlights
 * **Phase 1 Multi-Agent Foundation (`tests/test_phase1_foundation.py`)**: Validates Pydantic contracts, least-privilege `ToolCatalog` scoping, shared per-investigation telemetry caching, flagship `ModelRegistry` defaults, provider error fallbacks, and async timeouts.
 * **Write Authorization (`tests/test_write_authorization.py`)**: Verifies centralized proposal-bound approvals, non-TTY default denial, TTL expiration, replay prevention, and parameter mismatch rejection.
