@@ -25,6 +25,19 @@ class AuditStatus:
     FAIL = "FAIL"
     WARNING = "WARNING"
     INFO = "INFO"
+    UNKNOWN = "UNKNOWN"  # evidence missing or unreadable: never counts as a pass
+
+
+def _unavailable(resp: Any) -> Optional[str]:
+    """Returns why a FortiOS response cannot be used as audit evidence, or None if it can."""
+    if not isinstance(resp, dict) or not resp:
+        return "no response"
+    if resp.get("status") not in (None, "success"):
+        return str(resp.get("error") or resp.get("message") or f"status '{resp.get('status')}'")
+    if resp.get("results") is None:
+        return "response contained no results"
+    return None
+
 
 class SecurityAuditFinding:
     """Represents a single security audit check finding."""
@@ -103,7 +116,7 @@ class SecurityAuditReport:
         self,
         hostname: str,
         firmware: str,
-        overall_score: float,
+        overall_score: Optional[float],
         letter_grade: str,
         findings: List[SecurityAuditFinding],
         shadowing_issues: List[PolicyShadowingIssue],
@@ -111,7 +124,8 @@ class SecurityAuditReport:
     ):
         self.hostname = hostname
         self.firmware = firmware
-        self.overall_score = round(overall_score, 1)
+        # None when no check could be evaluated; an upper bound when `is_complete` is False
+        self.overall_score = None if overall_score is None else round(overall_score, 1)
         self.letter_grade = letter_grade
         self.findings = findings
         self.shadowing_issues = shadowing_issues
@@ -128,6 +142,22 @@ class SecurityAuditReport:
     @property
     def failed_count(self) -> int:
         return sum(1 for f in self.findings if f.status == AuditStatus.FAIL)
+
+    @property
+    def unknown_count(self) -> int:
+        return sum(1 for f in self.findings if f.status == AuditStatus.UNKNOWN)
+
+    @property
+    def is_complete(self) -> bool:
+        return self.unknown_count == 0
+
+    @property
+    def score_label(self) -> str:
+        """Human-readable score that never presents partial evidence as a final result."""
+        if self.overall_score is None:
+            return "Not scored (no evidence could be read)"
+        prefix = "" if self.is_complete else "at most "
+        return f"{prefix}{self.overall_score} / 100"
 
     @property
     def critical_count(self) -> int:
@@ -152,7 +182,7 @@ class SecurityAuditReport:
             f"# FortiGate Automated Hardening Playbook",
             f"# Target Device: {self.hostname} ({self.firmware})",
             f"# Generated: {self.execution_time}",
-            f"# Security Posture Score: {self.overall_score}% [Grade: {self.letter_grade}]",
+            f"# Security Posture Score: {self.score_label} [Grade: {self.letter_grade}]",
             f"# Total Remediation Actions: {self.failed_count + len(self.shadowing_issues)}",
             f"# =====================================================================",
             "",
@@ -183,7 +213,12 @@ class SecurityAuditReport:
                 lines.append("")
                 section_num += 1
 
-        if not has_remediation and not self.shadowing_issues:
+        if not self.is_complete:
+            lines.append(f"# WARNING: {self.unknown_count} check(s) could not be evaluated. This playbook is incomplete:")
+            for finding in self.findings:
+                if finding.status == AuditStatus.UNKNOWN:
+                    lines.append(f"#   - {finding.rule_id}: {finding.title}")
+        elif not has_remediation and not self.shadowing_issues:
             lines.append("# ✓ No configuration hardening remediation required. System meets benchmark requirements.")
 
         return "\n".join(lines)
@@ -195,11 +230,13 @@ class SecurityAuditReport:
             "execution_time": self.execution_time,
             "overall_score": self.overall_score,
             "letter_grade": self.letter_grade,
+            "complete": self.is_complete,
             "summary": {
                 "total_checks": len(self.findings),
                 "passed": self.passed_count,
                 "warnings": self.warning_count,
                 "failed": self.failed_count,
+                "unknown": self.unknown_count,
                 "critical": self.critical_count,
                 "high": self.high_count,
                 "medium": self.medium_count,
@@ -219,11 +256,12 @@ class SecurityAuditReport:
         md.append(f"## 📊 Executive Scorecard")
         md.append(f"| Metric | Score / Value | Status |")
         md.append(f"| :--- | :--- | :--- |")
-        md.append(f"| **Overall Security Score** | **`{self.overall_score} / 100`** | **Grade: {self.letter_grade}** |")
-        md.append(f"| **Total Benchmark Rules** | `{len(self.findings)}` | Evaluated |")
+        md.append(f"| **Overall Security Score** | **`{self.score_label}`** | **Grade: {self.letter_grade}** |")
+        md.append(f"| **Total Benchmark Rules** | `{len(self.findings)}` | {len(self.findings) - self.unknown_count} evaluated |")
         md.append(f"| **Passed Checks** | `{self.passed_count}` | ✅ Compliant |")
         md.append(f"| **Warnings** | `{self.warning_count}` | ⚠️ Non-Blocking |")
         md.append(f"| **Failed Checks** | `{self.failed_count}` (Critical: {self.critical_count}, High: {self.high_count}) | ❌ Action Required |")
+        md.append(f"| **Not Evaluated** | `{self.unknown_count}` | ❓ Evidence unavailable |")
         md.append(f"| **Policy Shadowing Conflicts** | `{len(self.shadowing_issues)}` | 🔄 Reordering Needed |")
         md.append("\n---\n")
 
@@ -239,7 +277,7 @@ class SecurityAuditReport:
 
         md.append("## 🔍 Detailed Benchmark Findings\n")
         for finding in self.findings:
-            icon = "✅" if finding.status == AuditStatus.PASS else ("⚠️" if finding.status == AuditStatus.WARNING else "❌")
+            icon = "✅" if finding.status == AuditStatus.PASS else {AuditStatus.WARNING: "⚠️", AuditStatus.UNKNOWN: "❓"}.get(finding.status, "❌")
             md.append(f"### {icon} [{finding.rule_id}] {finding.title}")
             md.append(f"- **Category:** `{finding.category}` | **Severity:** `{finding.severity}` | **Status:** **`{finding.status}`**")
             md.append(f"- **Observation:** {finding.description}")
@@ -336,75 +374,90 @@ class FortiGateSecurityAuditor:
 
         return shadowing_issues
 
+    @staticmethod
+    def _classify_sdwan(results: Any) -> tuple:
+        """Returns (failing, unreadable) SD-WAN members from list or FortiOS health-check dict responses."""
+        failing: List[str] = []
+        unreadable: List[str] = []
+        if isinstance(results, list):
+            members = [(m.get("interface", "member"), m) for m in results if isinstance(m, dict)]
+        elif isinstance(results, dict):
+            # FortiOS: {health_check_name: {interface: {status, latency, sla_targets_met, ...}}}
+            members = [
+                (f"{intf} ({check})", m)
+                for check, intfs in results.items() if isinstance(intfs, dict)
+                for intf, m in intfs.items() if isinstance(m, dict)
+            ]
+            if results and not members:
+                unreadable.append("health-check")
+        else:
+            return failing, ["health-check"]
+
+        for label, m in members:
+            status = str(m.get("status") or "").lower()
+            if status == "disable":
+                continue
+            if m.get("sla_status"):
+                if m["sla_status"] != "pass":
+                    failing.append(label)
+            elif status in ("down", "error"):
+                failing.append(label)
+            elif status == "up" and m.get("sla_targets_met"):
+                continue
+            else:
+                # Up, but FortiOS did not say that any SLA target is met
+                unreadable.append(label)
+        return failing, unreadable
+
+    @staticmethod
+    def _tunnel_is_up(tunnel: Dict[str, Any]) -> Optional[bool]:
+        """True/False from explicit tunnel evidence (every Phase 2 selector must be up), or None."""
+        status = str(tunnel.get("status") or "").lower()
+        if status == "down" or tunnel.get("link") is False:
+            return False
+        proxies = tunnel.get("proxyid")
+        if isinstance(proxies, list) and proxies:
+            states = [str(p.get("status") or "").lower() for p in proxies if isinstance(p, dict)]
+            if "down" in states:
+                return False
+            return True if states and all(st == "up" for st in states) else None
+        return True if status == "up" or tunnel.get("link") is True else None
+
     def run_audit(self) -> SecurityAuditReport:
         """Runs the complete multi-domain security audit and computes the benchmark scorecard."""
         findings: List[SecurityAuditFinding] = []
         
-        # 1. Fetch raw telemetry safely
-        try:
-            sys_status = self.client.get_system_status()
-        except Exception:
-            sys_status = {}
+        # 1. Fetch raw telemetry. A failed read is kept as an explicit error, never as empty data.
+        def _fetch(fetcher) -> Dict[str, Any]:
+            try:
+                return fetcher()
+            except Exception as e:
+                logger.warning(f"Audit evidence unavailable: {e}")
+                return {"status": "error", "results": None, "error": str(e)}
 
-        try:
-            sys_res = self.client.get_system_resources()
-        except Exception:
-            sys_res = {}
+        def _unknown(rule_id: str, category: str, title: str, severity: str, reason: str) -> SecurityAuditFinding:
+            return SecurityAuditFinding(
+                rule_id=rule_id,
+                category=category,
+                title=title,
+                severity=severity,
+                status=AuditStatus.UNKNOWN,
+                description=f"Not evaluated: {reason}.",
+                impact="Posture for this control is unknown. Do not treat it as compliant.",
+                remediation_steps="Check API connectivity and the API admin profile's read permissions, then re-run the audit."
+            )
 
-        try:
-            interfaces = self.client.get_interfaces()
-        except Exception:
-            interfaces = {}
-
-        try:
-            policies_raw = self.client.get_firewall_policies()
-        except Exception:
-            policies_raw = {}
-
-        try:
-            fortiguard = self.client.get_fortiguard_status()
-        except Exception:
-            fortiguard = {}
-
-        try:
-            ha_status = self.client.get_ha_status()
-        except Exception:
-            ha_status = {}
-
-        try:
-            sdwan_status = self.client.get_sdwan_status()
-        except Exception:
-            sdwan_status = {}
-
-        try:
-            vpn_status = self.client.get_vpn_status()
-        except Exception:
-            vpn_status = {}
-
-        try:
-            bgp_status = self.client.get_bgp_neighbors()
-        except Exception:
-            bgp_status = {}
-
-        try:
-            ospf_status = self.client.get_ospf_neighbors()
-        except Exception:
-            ospf_status = {}
-
-        try:
-            quarantined = self.client.get_quarantined_ips()
-        except Exception:
-            quarantined = {}
-
-        try:
-            arp_table = self.client.get_arp_table()
-        except Exception:
-            arp_table = {}
-
-        try:
-            dhcp_leases = self.client.get_dhcp_leases()
-        except Exception:
-            dhcp_leases = {}
+        sys_status = _fetch(self.client.get_system_status)
+        sys_res = _fetch(self.client.get_system_resources)
+        interfaces = _fetch(self.client.get_interfaces)
+        interface_configs = _fetch(self.client.get_interface_configs)
+        policies_raw = _fetch(self.client.get_firewall_policies)
+        fortiguard = _fetch(self.client.get_fortiguard_status)
+        ha_status = _fetch(self.client.get_ha_status)
+        sdwan_status = _fetch(self.client.get_sdwan_status)
+        vpn_status = _fetch(self.client.get_vpn_status)
+        bgp_status = _fetch(self.client.get_bgp_neighbors)
+        ospf_status = _fetch(self.client.get_ospf_neighbors)
 
         # Extract system metadata
         status_res = sys_status.get("results", {}) if isinstance(sys_status, dict) else {}
@@ -426,6 +479,7 @@ class FortiGateSecurityAuditor:
             policy_list = list(policy_list.values())
         elif not isinstance(policy_list, list):
             policy_list = []
+        policies_missing = _unavailable(policies_raw)
 
         # Check SEC-POL-01: Any-to-Any without UTM
         any_any_without_utm = []
@@ -481,6 +535,12 @@ class FortiGateSecurityAuditor:
                 remediation_steps="Apply strict UTM profiles (AV, IPS, Web Filter, SSL Inspection) and enable full session logging on all accepted traffic policies.",
                 cli_commands=cli_cmds
             ))
+        elif policies_missing:
+            findings.append(_unknown(
+                "CIS-FOS-1.1", "Firewall Policy & Access Control",
+                "Permissive Any-to-Any Firewall Rules without Unified Threat Management (UTM)",
+                AuditSeverity.CRITICAL, f"firewall policies could not be read ({policies_missing})"
+            ))
         else:
             findings.append(SecurityAuditFinding(
                 rule_id="CIS-FOS-1.1",
@@ -512,6 +572,12 @@ class FortiGateSecurityAuditor:
                 remediation_steps="Reorder security policies so granular deny and application rules are evaluated prior to broad catch-all rules.",
                 cli_commands=cli_reorders
             ))
+        elif policies_missing:
+            findings.append(_unknown(
+                "CIS-FOS-1.2", "Firewall Policy & Access Control",
+                "Firewall Policy Precedence Inversion & Rule Shadowing",
+                AuditSeverity.HIGH, f"firewall policies could not be read ({policies_missing})"
+            ))
         else:
             findings.append(SecurityAuditFinding(
                 rule_id="CIS-FOS-1.2",
@@ -538,6 +604,12 @@ class FortiGateSecurityAuditor:
                 remediation_steps="Audit and permanently decommission inactive or obsolete firewall rules.",
                 cli_commands=[f"# Review or purge disabled policies: {', '.join(map(str, disabled_policies))}"]
             ))
+        elif policies_missing:
+            findings.append(_unknown(
+                "CIS-FOS-1.3", "Firewall Policy & Access Control",
+                "Accumulation of Stale / Disabled Firewall Policies",
+                AuditSeverity.LOW, f"firewall policies could not be read ({policies_missing})"
+            ))
         else:
             findings.append(SecurityAuditFinding(
                 rule_id="CIS-FOS-1.3",
@@ -559,27 +631,40 @@ class FortiGateSecurityAuditor:
         elif not isinstance(raw_intfs, list):
             raw_intfs = []
 
+        # `allowaccess` only exists in the CMDB configuration, not in the interface monitor.
+        mgmt_missing = _unavailable(interface_configs)
+        intf_configs = interface_configs.get("results") if not mgmt_missing else []
+        if not isinstance(intf_configs, list) or (not mgmt_missing and not intf_configs):
+            mgmt_missing = "no interface configuration returned"
+            intf_configs = []
+
         insecure_mgmt_ports = []
-        for intf in raw_intfs:
+        safe_access = {}
+        unread_mgmt_intfs = []
+        for intf in intf_configs:
             if not isinstance(intf, dict):
                 continue
             name = intf.get("name", "")
-            allowaccess = str(intf.get("allowaccess", "")).lower()
-            desc = str(intf.get("description", "")).lower()
-            
-            # Check for HTTP, Telnet, or cleartext SNMP
-            if "http" in allowaccess and "https" not in allowaccess:
+            if "allowaccess" not in intf:
+                unread_mgmt_intfs.append(name)
+                continue
+            protocols = str(intf.get("allowaccess") or "").lower().split()
+            safe_access[name] = [p for p in protocols if p not in ("http", "telnet")]
+            if "http" in protocols:
                 insecure_mgmt_ports.append((name, "HTTP"))
-            if "telnet" in allowaccess:
+            if "telnet" in protocols:
                 insecure_mgmt_ports.append((name, "Telnet"))
+        if unread_mgmt_intfs and not mgmt_missing:
+            mgmt_missing = f"allowaccess missing for: {', '.join(unread_mgmt_intfs)}"
 
         if insecure_mgmt_ports:
             cli_cmds = []
-            for name, proto in insecure_mgmt_ports:
+            for name in dict.fromkeys(n for n, _ in insecure_mgmt_ports):
+                keep = " ".join(safe_access[name])
                 cli_cmds.extend([
                     "config system interface",
                     f'    edit "{name}"',
-                    "        set allowaccess ping https ssh",
+                    f"        set allowaccess {keep}" if keep else "        unset allowaccess",
                     "    next",
                     "end"
                 ])
@@ -594,6 +679,12 @@ class FortiGateSecurityAuditor:
                 remediation_steps="Disable HTTP and Telnet administrative access; enforce TLS 1.3 HTTPS and SSH with public keys.",
                 cli_commands=cli_cmds
             ))
+        elif mgmt_missing:
+            findings.append(_unknown(
+                "CIS-FOS-2.1", "Management Plane & Interface Security",
+                "Insecure Cleartext Administrative Protocols on Network Interfaces",
+                AuditSeverity.CRITICAL, f"interface management access could not be read ({mgmt_missing})"
+            ))
         else:
             findings.append(SecurityAuditFinding(
                 rule_id="CIS-FOS-2.1",
@@ -607,12 +698,15 @@ class FortiGateSecurityAuditor:
             ))
 
         # Check SEC-MGMT-02: Link state & Interface reachability
+        links_missing = _unavailable(interfaces) or (None if raw_intfs else "no interfaces returned")
         down_wan_links = []
         for intf in raw_intfs:
             if isinstance(intf, dict):
                 name = intf.get("name", "")
-                status = intf.get("status", "").lower()
-                desc = intf.get("description", "").lower()
+                status = str(intf.get("status") or "").lower()
+                if not status and isinstance(intf.get("link"), bool):
+                    status = "up" if intf["link"] else "down"
+                desc = f"{intf.get('description') or ''} {intf.get('alias') or ''}".lower()
                 if ("wan" in name.lower() or "wan" in desc or "isp" in desc) and status == "down":
                     down_wan_links.append(name)
 
@@ -627,6 +721,12 @@ class FortiGateSecurityAuditor:
                 impact="Reduces WAN resilience, invalidates multi-homing failover, or cuts off secondary ISP uplinks.",
                 remediation_steps="Check physical fiber/copper cabling, verify carrier upstream circuit, or enable administrative status.",
                 cli_commands=[f'config system interface\n    edit "{down_wan_links[0]}"\n        set status up\n    next\nend']
+            ))
+        elif links_missing:
+            findings.append(_unknown(
+                "CIS-FOS-2.2", "Management Plane & Interface Security",
+                "Perimeter WAN / ISP Network Interface Down",
+                AuditSeverity.HIGH, f"interface state could not be read ({links_missing})"
             ))
         else:
             findings.append(SecurityAuditFinding(
@@ -643,7 +743,9 @@ class FortiGateSecurityAuditor:
         # -------------------------------------------------------------
         # DOMAIN 3: FORTIGUARD SECURITY SUBSCRIPTIONS & THREAT ENGINES
         # -------------------------------------------------------------
-        fg_res = fortiguard.get("results", {}) if isinstance(fortiguard, dict) else {}
+        fg_res = fortiguard.get("results") if isinstance(fortiguard, dict) else None
+        if not isinstance(fg_res, dict):
+            fg_res = {}
         av_stat = fg_res.get("antivirus", {}).get("status", "N/A") if isinstance(fg_res.get("antivirus"), dict) else "N/A"
         ips_stat = fg_res.get("ips", {}).get("status", "N/A") if isinstance(fg_res.get("ips"), dict) else "N/A"
         wf_stat = fg_res.get("web_filter", {}).get("status", "N/A") if isinstance(fg_res.get("web_filter"), dict) else "N/A"
@@ -655,6 +757,11 @@ class FortiGateSecurityAuditor:
             expired_engines.append(f"IPS ({ips_stat})")
         if wf_stat != "valid" and wf_stat != "N/A":
             expired_engines.append(f"Web Filter ({wf_stat})")
+
+        unread_engines = [n for n, st in (("AntiVirus", av_stat), ("IPS", ips_stat), ("Web Filter", wf_stat)) if st == "N/A"]
+        license_missing = _unavailable(fortiguard) or (
+            f"no status reported for {', '.join(unread_engines)}" if unread_engines else None
+        )
 
         if expired_engines:
             findings.append(SecurityAuditFinding(
@@ -671,6 +778,12 @@ class FortiGateSecurityAuditor:
                     "diagnose autoupdate status"
                 ]
             ))
+        elif license_missing:
+            findings.append(_unknown(
+                "CIS-FOS-3.1", "FortiGuard & Threat Defense",
+                "FortiGuard AI Security Engine Subscriptions",
+                AuditSeverity.CRITICAL, f"FortiGuard licences could not be read ({license_missing})"
+            ))
         else:
             findings.append(SecurityAuditFinding(
                 rule_id="CIS-FOS-3.1",
@@ -686,11 +799,16 @@ class FortiGateSecurityAuditor:
         # -------------------------------------------------------------
         # DOMAIN 4: HIGH AVAILABILITY & INFRASTRUCTURE RESILIENCY
         # -------------------------------------------------------------
-        ha_res = ha_status.get("results", {}) if isinstance(ha_status, dict) else {}
-        ha_sync = ha_res.get("sync_status", "in-sync")
-        ha_mode = ha_res.get("mode", "standalone")
+        ha_res = ha_status.get("results") if isinstance(ha_status, dict) else None
+        if not isinstance(ha_res, dict):
+            ha_res = {}
+        ha_sync = ha_res.get("sync_status", "unknown")
+        ha_mode = ha_res.get("mode", "unknown")
+        ha_missing = _unavailable(ha_status)
+        if not ha_missing and "unknown" in (ha_mode, ha_sync):
+            ha_missing = "HA mode or checksum state not reported"
 
-        if ha_mode != "standalone" and ha_sync != "in-sync":
+        if not ha_missing and ha_mode != "standalone" and ha_sync != "in-sync":
             findings.append(SecurityAuditFinding(
                 rule_id="CIS-FOS-4.1",
                 category="High Availability & Resiliency",
@@ -706,6 +824,12 @@ class FortiGateSecurityAuditor:
                     "execute ha synchronize start"
                 ]
             ))
+        elif ha_missing:
+            findings.append(_unknown(
+                "CIS-FOS-4.1", "High Availability & Resiliency",
+                "High Availability (HA) Cluster Health & Sync",
+                AuditSeverity.CRITICAL, f"HA state could not be read ({ha_missing})"
+            ))
         else:
             findings.append(SecurityAuditFinding(
                 rule_id="CIS-FOS-4.1",
@@ -713,53 +837,66 @@ class FortiGateSecurityAuditor:
                 title="High Availability (HA) Cluster Health & Sync",
                 severity=AuditSeverity.CRITICAL,
                 status=AuditStatus.PASS,
-                description=f"HA cluster mode is '{ha_mode}' and sync status is '{ha_sync}'. Checksums verified.",
-                impact="High availability failover ready.",
+                description=(
+                    "Unit is configured as standalone; HA is not in use." if ha_mode == "standalone"
+                    else f"HA cluster mode is '{ha_mode}' and sync status is '{ha_sync}'. Checksums verified."
+                ),
+                impact="No HA failover available." if ha_mode == "standalone" else "High availability failover ready.",
                 remediation_steps="None required."
             ))
 
         # Check SEC-INFRA-02: SD-WAN SLA Compliance
-        sdwan_raw = sdwan_status.get("results", []) if isinstance(sdwan_status, dict) else []
-        if isinstance(sdwan_raw, list):
-            failing_sdwan = [m.get("interface", "member") for m in sdwan_raw if isinstance(m, dict) and m.get("sla_status") != "pass"]
-            if failing_sdwan:
-                findings.append(SecurityAuditFinding(
-                    rule_id="CIS-FOS-4.2",
-                    category="High Availability & Resiliency",
-                    title="SD-WAN Member Link SLA Violation & Packet Loss",
-                    severity=AuditSeverity.HIGH,
-                    status=AuditStatus.WARNING,
-                    description=f"SD-WAN member(s) ({', '.join(failing_sdwan)}) are failing performance SLA thresholds (high packet loss / latency).",
-                    impact="Application traffic routed over degraded links experiences jitter, dropped VoIP calls, and slow SaaS performance.",
-                    remediation_steps="Verify upstream ISP health, adjust SLA jitter/loss targets, or steer critical traffic to healthy WAN paths.",
-                    cli_commands=[
-                        "diagnose sys virtual-wan-link health-check",
-                        "diagnose sys virtual-wan-link service"
-                    ]
-                ))
-            else:
-                findings.append(SecurityAuditFinding(
-                    rule_id="CIS-FOS-4.2",
-                    category="High Availability & Resiliency",
-                    title="SD-WAN Member Link SLA Performance",
-                    severity=AuditSeverity.HIGH,
-                    status=AuditStatus.PASS,
-                    description="All SD-WAN member links meet target latency, jitter, and packet loss SLA thresholds.",
-                    impact="Optimal application delivery maintained.",
-                    remediation_steps="None required."
-                ))
+        sdwan_missing = _unavailable(sdwan_status)
+        failing_sdwan, unread_sdwan = self._classify_sdwan(sdwan_status.get("results") if not sdwan_missing else [])
+        if unread_sdwan and not sdwan_missing:
+            sdwan_missing = f"no SLA state reported for: {', '.join(unread_sdwan)}"
+        if failing_sdwan:
+            findings.append(SecurityAuditFinding(
+                rule_id="CIS-FOS-4.2",
+                category="High Availability & Resiliency",
+                title="SD-WAN Member Link SLA Violation & Packet Loss",
+                severity=AuditSeverity.HIGH,
+                status=AuditStatus.WARNING,
+                description=f"SD-WAN member(s) ({', '.join(failing_sdwan)}) are failing performance SLA thresholds (high packet loss / latency).",
+                impact="Application traffic routed over degraded links experiences jitter, dropped VoIP calls, and slow SaaS performance.",
+                remediation_steps="Verify upstream ISP health, adjust SLA jitter/loss targets, or steer critical traffic to healthy WAN paths.",
+                cli_commands=[
+                    "diagnose sys virtual-wan-link health-check",
+                    "diagnose sys virtual-wan-link service"
+                ]
+            ))
+        elif sdwan_missing:
+            findings.append(_unknown(
+                "CIS-FOS-4.2", "High Availability & Resiliency",
+                "SD-WAN Member Link SLA Performance",
+                AuditSeverity.HIGH, f"SD-WAN health could not be read ({sdwan_missing})"
+            ))
+        else:
+            findings.append(SecurityAuditFinding(
+                rule_id="CIS-FOS-4.2",
+                category="High Availability & Resiliency",
+                title="SD-WAN Member Link SLA Performance",
+                severity=AuditSeverity.HIGH,
+                status=AuditStatus.PASS,
+                description="All SD-WAN member links meet target latency, jitter, and packet loss SLA thresholds.",
+                impact="Optimal application delivery maintained.",
+                remediation_steps="None required."
+            ))
 
         # -------------------------------------------------------------
         # DOMAIN 5: DYNAMIC ROUTING & NEIGHBOR ADJACENCIES
         # -------------------------------------------------------------
         bgp_res = bgp_status.get("results", []) if isinstance(bgp_status, dict) else []
         down_bgp = []
+        unread_peers = []
         if isinstance(bgp_res, list):
             for peer in bgp_res:
                 if isinstance(peer, dict):
-                    state = peer.get("state", "Established")
-                    neighbor = peer.get("neighbor", "unknown")
-                    if state != "Established":
+                    state = peer.get("state")
+                    neighbor = peer.get("neighbor") or peer.get("neighbor_ip") or "unknown"
+                    if not state:
+                        unread_peers.append(f"BGP {neighbor}")
+                    elif state != "Established":
                         down_bgp.append((neighbor, state))
 
         ospf_res = ospf_status.get("results", []) if isinstance(ospf_status, dict) else []
@@ -767,10 +904,21 @@ class FortiGateSecurityAuditor:
         if isinstance(ospf_res, list):
             for nbr in ospf_res:
                 if isinstance(nbr, dict):
-                    state = nbr.get("state", "Full")
-                    nbr_id = nbr.get("neighbor_id", "unknown")
-                    if state not in ("Full", "2-Way"):
+                    state = nbr.get("state")
+                    nbr_id = nbr.get("neighbor_id") or nbr.get("router_id") or nbr.get("neighbor_ip") or "unknown"
+                    if not state:
+                        unread_peers.append(f"OSPF {nbr_id}")
+                    elif state not in ("Full", "2-Way", "Two way"):
                         down_ospf.append((nbr_id, state))
+
+        routing_gaps = [
+            f"{proto}: {why}" for proto, why in (("BGP", _unavailable(bgp_status)), ("OSPF", _unavailable(ospf_status))) if why
+        ]
+        for proto, res in (("BGP", bgp_res), ("OSPF", ospf_res)):
+            if res is not None and not isinstance(res, list):
+                routing_gaps.append(f"{proto}: unsupported response shape")
+        if unread_peers:
+            routing_gaps.append(f"no state for {', '.join(unread_peers)}")
 
         if down_bgp or down_ospf:
             desc_parts = []
@@ -793,6 +941,12 @@ class FortiGateSecurityAuditor:
                     "get router info ospf neighbor",
                     "diagnose ip router bgp all enable"
                 ]
+            ))
+        elif routing_gaps:
+            findings.append(_unknown(
+                "CIS-FOS-5.1", "Dynamic Routing & Network Topology",
+                "Dynamic Routing Neighbor Adjacencies (BGP / OSPF)",
+                AuditSeverity.HIGH, f"routing neighbors could not be read ({'; '.join(routing_gaps)})"
             ))
         else:
             findings.append(SecurityAuditFinding(
@@ -821,14 +975,19 @@ class FortiGateSecurityAuditor:
         elif not isinstance(ipsec_tunnels, list):
             ipsec_tunnels = []
 
+        vpn_missing = _unavailable(vpn_status) or vpn_res.get("ipsec_error")
         down_tunnels = []
+        unread_tunnels = []
         for t in ipsec_tunnels:
             if isinstance(t, dict):
                 name = t.get("name", "vpn")
-                status = t.get("status", "").lower()
-                link = t.get("link", True)
-                if status == "down" or link is False:
+                state = self._tunnel_is_up(t)
+                if state is False:
                     down_tunnels.append(name)
+                elif state is None:
+                    unread_tunnels.append(name)
+        if unread_tunnels and not vpn_missing:
+            vpn_missing = f"no state reported for: {', '.join(unread_tunnels)}"
 
         if down_tunnels:
             findings.append(SecurityAuditFinding(
@@ -844,6 +1003,12 @@ class FortiGateSecurityAuditor:
                     f"diagnose vpn ike gateway clear name {down_tunnels[0]}",
                     "diagnose vpn ipsec tunnel summary"
                 ]
+            ))
+        elif vpn_missing:
+            findings.append(_unknown(
+                "CIS-FOS-6.1", "VPN & Remote Access Security",
+                "IPsec VPN Site-to-Site Tunnel Status",
+                AuditSeverity.HIGH, f"IPsec tunnels could not be read ({vpn_missing})"
             ))
         else:
             findings.append(SecurityAuditFinding(
@@ -864,17 +1029,23 @@ class FortiGateSecurityAuditor:
         elif not isinstance(res_data, dict):
             res_data = {}
 
-        def _val(v):
-            if isinstance(v, (int, float)): return float(v)
-            if isinstance(v, list) and v and isinstance(v[0], dict): return float(v[0].get("current", 0))
-            if isinstance(v, dict): return float(v.get("current", 0))
-            try: return float(v)
-            except: return 0.0
+        def _val(v) -> Optional[float]:
+            if isinstance(v, list):
+                v = v[0] if v else None
+            if isinstance(v, dict):
+                v = v.get("current")
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
 
-        cpu_val = _val(res_data.get("cpu", 0))
-        mem_val = _val(res_data.get("mem") or res_data.get("memory", 0))
+        cpu_val = _val(res_data.get("cpu"))
+        mem_val = _val(res_data.get("mem", res_data.get("memory")))
+        resources_missing = _unavailable(sys_res)
+        if not resources_missing and (cpu_val is None or mem_val is None):
+            resources_missing = "CPU or memory usage not reported"
 
-        if cpu_val > 80.0 or mem_val > 80.0:
+        if (cpu_val or 0.0) > 80.0 or (mem_val or 0.0) > 80.0:
             findings.append(SecurityAuditFinding(
                 rule_id="CIS-FOS-7.1",
                 category="System & Threat Posture",
@@ -889,6 +1060,12 @@ class FortiGateSecurityAuditor:
                     "diagnose hardware sysinfo memory",
                     "diagnose sys session stat"
                 ]
+            ))
+        elif resources_missing:
+            findings.append(_unknown(
+                "CIS-FOS-7.1", "System & Threat Posture",
+                "System Resource Utilization (CPU & Memory)",
+                AuditSeverity.HIGH, f"resource usage could not be read ({resources_missing})"
             ))
         else:
             findings.append(SecurityAuditFinding(
@@ -925,7 +1102,14 @@ class FortiGateSecurityAuditor:
         # Clamp between 0.0 and 100.0
         score = max(0.0, min(100.0, score))
 
-        if score >= 95.0:
+        # Unevaluated checks can only lower the score, so a partial result is an upper bound without a grade.
+        unknown_total = sum(1 for f in findings if f.status == AuditStatus.UNKNOWN)
+        if unknown_total == len(findings):
+            score = None
+            grade = "N/A"
+        elif unknown_total:
+            grade = "INCOMPLETE"
+        elif score >= 95.0:
             grade = "A+"
         elif score >= 90.0:
             grade = "A"
@@ -954,12 +1138,17 @@ class FortiGateSecurityAuditor:
             console = Console()
 
         # Header Scorecard
-        score_color = "green" if report.overall_score >= 90 else ("yellow" if report.overall_score >= 75 else "red")
+        if report.overall_score is None:
+            score_color = "red"
+        elif report.overall_score >= 90:
+            score_color = "green" if report.is_complete else "yellow"
+        else:
+            score_color = "yellow" if report.overall_score >= 75 else "red"
         
         score_banner = (
             f"[bold {score_color}]🛡️  FORTIOS SECURITY POSTURE & CIS HARDENING SCORECARD[/bold {score_color}]\n\n"
-            f"Overall Security Health Score: [bold {score_color}]{report.overall_score} / 100[/bold {score_color}]  "
-            f"|  Letter Grade: [bold {score_color}][{report.letter_grade}][/bold {score_color}]\n"
+            f"Overall Security Health Score: [bold {score_color}]{report.score_label}[/bold {score_color}]  "
+            f"|  Letter Grade: [bold {score_color}]{report.letter_grade}[/bold {score_color}]\n"
             f"Target Appliance: [bold cyan]{report.hostname}[/bold cyan] ({report.firmware})  |  Date: [white]{report.execution_time}[/white]"
         )
         console.print(Panel(Align.center(score_banner), border_style=score_color, expand=False))
@@ -970,11 +1159,13 @@ class FortiGateSecurityAuditor:
         summary_table.add_column("Count", style="white", justify="right")
         summary_table.add_column("Assessment", style="white")
 
-        summary_table.add_row("Total Benchmark Checks", str(len(report.findings)), "Evaluated")
+        summary_table.add_row("Total Benchmark Checks", str(len(report.findings)), f"{len(report.findings) - report.unknown_count} evaluated")
         summary_table.add_row("Compliant (Passed)", f"[green]{report.passed_count}[/green]", "[green]Meets Best Practices[/green]")
         summary_table.add_row("Warnings", f"[yellow]{report.warning_count}[/yellow]", "[yellow]Non-Blocking Gaps[/yellow]")
         summary_table.add_row("Failed Checks", f"[red]{report.failed_count}[/red]", f"[red]Critical: {report.critical_count}, High: {report.high_count}[/red]")
-        summary_table.add_row("Policy Shadowing Conflicts", f"[bold red]{len(report.shadowing_issues)}[/bold red]", "[red]Rule Reordering Required[/red]" if report.shadowing_issues else "[green]Optimal Sequence[/green]")
+        if not report.is_complete:
+            summary_table.add_row("Not Evaluated", f"[bold yellow]{report.unknown_count}[/bold yellow]", "[yellow]Evidence unavailable[/yellow]")
+        summary_table.add_row("Policy Shadowing Conflicts", f"[bold red]{len(report.shadowing_issues)}[/bold red]", "[red]Rule Reordering Required[/red]" if report.shadowing_issues else ("[green]Optimal Sequence[/green]" if report.is_complete else "[yellow]None found in readable data[/yellow]"))
         console.print(summary_table)
 
         # Policy Shadowing Deep-Dive Table
@@ -1009,6 +1200,8 @@ class FortiGateSecurityAuditor:
                 status_str = "[green]PASS[/green]"
             elif f.status == AuditStatus.WARNING:
                 status_str = "[yellow]WARN[/yellow]"
+            elif f.status == AuditStatus.UNKNOWN:
+                status_str = "[bold yellow]UNKNOWN[/bold yellow]"
             else:
                 status_str = "[red]FAIL[/red]"
 
