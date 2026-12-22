@@ -1,0 +1,455 @@
+{
+  "http_status": 200,
+  "json": {
+    "build": 2933,
+    "http_method": "GET",
+    "name": "status",
+    "path": "license",
+    "results": {
+      "ai_malware_detection": {
+        "entitlement": "AVDB",
+        "expires": 1825372800,
+        "last_update": 1797948156,
+        "last_update_attempt": 1797948204,
+        "last_update_method_status": "update_method_manual",
+        "last_update_result_status": "update_result_no_updates",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-207"
+      },
+      "antispam": {
+        "entitlement": "SPAM",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_fortiguard_service"
+      },
+      "antivirus": {
+        "db_status": "db_type_extended",
+        "engine": {
+          "last_update": 1785907680,
+          "last_update_attempt": 1797948204,
+          "last_update_method_status": "update_method_manual",
+          "last_update_result_status": "update_result_no_updates",
+          "version": "text-206"
+        },
+        "entitlement": "AVDB",
+        "expires": 1825372800,
+        "last_update": 1797948156,
+        "last_update_attempt": 1797948204,
+        "last_update_method_status": "update_method_manual",
+        "last_update_result_status": "update_result_no_updates",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-205"
+      },
+      "appctrl": {
+        "entitlement": "FMWR",
+        "expires": 1825372800,
+        "last_update": 1794505173,
+        "last_update_attempt": 1795804733,
+        "last_update_method_status": "update_method_sched",
+        "last_update_result_status": "update_result_not_authorized",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-210"
+      },
+      "blacklisted_certificates": {
+        "entitlement": "FURL",
+        "expires": 1825372800,
+        "last_update": 1794234889,
+        "last_update_attempt": 1795804733,
+        "last_update_method_status": "update_method_sched",
+        "last_update_result_status": "update_result_not_authorized",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-221"
+      },
+      "botnet_domain": {
+        "entitlement": "AVDB",
+        "expires": 1825372800,
+        "last_update": 1797948156,
+        "last_update_attempt": 1797948204,
+        "last_update_method_status": "update_method_manual",
+        "last_update_result_status": "update_result_no_updates",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-213"
+      },
+      "botnet_ip": {
+        "last_update": 1794367500,
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-211"
+      },
+      "data_leak_prevention": {
+        "entitlement": "DLDB",
+        "expires": 1825372800,
+        "last_update": 1793893688,
+        "last_update_attempt": 1795804733,
+        "last_update_method_status": "update_method_sched",
+        "last_update_result_status": "update_result_not_authorized",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-214"
+      },
+      "device_os_id": {
+        "entitlement": "FMWR",
+        "expires": 1825372800,
+        "last_update": 1794264131,
+        "last_update_attempt": 1795804733,
+        "last_update_method_status": "update_method_sched",
+        "last_update_result_status": "update_result_not_authorized",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-212"
+      },
+      "firmware_updates": {
+        "entitlement": "FMWR",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_fortiguard_service"
+      },
+      "fortianalyzer_cloud": {
+        "entitlement": "FAZC",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_cloud_service"
+      },
+      "fortianalyzer_cloud_premium": {
+        "entitlement": "AFAC",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_cloud_service"
+      },
+      "forticare": {
+        "account": "text-202",
+        "company": "text-203",
+        "industry": "text-204",
+        "registration_status": "text-201",
+        "registration_supported": true,
+        "status": "registered",
+        "support": {
+          "enhanced": {
+            "expires": 1825372800,
+            "status": "licensed",
+            "support_level": "Premium"
+          },
+          "hardware": {
+            "expires": 1825372800,
+            "status": "licensed",
+            "support_level": "Advanced HW"
+          }
+        },
+        "type": "cloud_service_status"
+      },
+      "forticloud": {
+        "status": "cloud_na",
+        "type": "cloud_service_status"
+      },
+      "forticloud_logging": {
+        "log_retention_days": 7,
+        "max_bytes": 0,
+        "status": "free_license",
+        "type": "live_cloud_service",
+        "used_bytes": 0
+      },
+      "forticloud_sandbox": {
+        "entitlement": "AVDB",
+        "expires": 1825372800,
+        "files_uploaded_daily": 0,
+        "max_files_daily": 100,
+        "status": "licensed",
+        "type": "live_cloud_service"
+      },
+      "forticonverter": {
+        "entitlement": "FCSS",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_cloud_service"
+      },
+      "fortiems_cloud": {
+        "entitlement": "FCEM",
+        "expires": 1814140800,
+        "status": "licensed",
+        "type": "account_level_live_cloud_service"
+      },
+      "fortiguard": {
+        "connected": true,
+        "connection_issue": false,
+        "fortigate_wan_ip": "198.18.0.14",
+        "has_connected": true,
+        "last_connection_success": 1797948204,
+        "next_scheduled_update": 1797951804,
+        "scheduled_updates_enabled": true,
+        "server_address": "text-200",
+        "supported": true,
+        "type": "cloud_service_status",
+        "update_server_usa": false
+      },
+      "fortiguard_ai_based_sandbox": {
+        "entitlement": "FAIS",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_cloud_service"
+      },
+      "fortimanager_cloud": {
+        "deprecated": true,
+        "entitlement": "FMGC",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_cloud_service"
+      },
+      "fortimanager_cloud_alci": {
+        "entitlement": "FMGC",
+        "expires": 1676332800,
+        "status": "expired",
+        "type": "account_level_live_cloud_service"
+      },
+      "fortisandbox_cloud": {
+        "entitlement": "FSAC",
+        "status": "no_license",
+        "type": "live_cloud_service"
+      },
+      "fortisandbox_cloud_alci": {
+        "entitlement": "FSAP",
+        "expires": 1795996800,
+        "status": "expired",
+        "type": "account_level_live_cloud_service"
+      },
+      "fortisase_lan_extension": {
+        "entitlement": "FSFG",
+        "status": "no_license",
+        "type": "live_cloud_service"
+      },
+      "fortisase_private_access": {
+        "entitlement": "FSPA",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_cloud_service"
+      },
+      "icdb": {
+        "entitlement": "FMWR",
+        "expires": 1825372800,
+        "last_update": 1772823488,
+        "last_update_attempt": 1795804733,
+        "last_update_method_status": "update_method_sched",
+        "last_update_result_status": "update_result_not_authorized",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-217"
+      },
+      "industrial_db": {
+        "entitlement": "ISSS",
+        "expires": 1825372800,
+        "last_update": 1794505173,
+        "last_update_attempt": 1795804733,
+        "last_update_method_status": "update_method_sched",
+        "last_update_result_status": "update_result_not_authorized",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-210"
+      },
+      "inline_casb": {
+        "entitlement": "FMWR",
+        "expires": 1825372800,
+        "last_update": 1794234889,
+        "last_update_attempt": 1795804733,
+        "last_update_method_status": "update_method_sched",
+        "last_update_result_status": "update_result_not_authorized",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-218"
+      },
+      "internet_service_db": {
+        "last_update": 1794367500,
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-211"
+      },
+      "iot_detection": {
+        "definitions": {
+          "entitlement": "IOTH",
+          "expires": 1825372800,
+          "last_update": 1794421183,
+          "last_update_attempt": 1795804733,
+          "last_update_method_status": "update_method_sched",
+          "last_update_result_status": "update_result_not_authorized",
+          "status": "licensed",
+          "type": "downloaded_fds_object",
+          "version": "text-222"
+        },
+        "entitlement": "IOTH",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_fortiguard_service"
+      },
+      "ips": {
+        "db_status": "db_type_extended",
+        "engine": {
+          "last_update": 1793289381,
+          "last_update_attempt": 1797948204,
+          "last_update_method_status": "update_method_sched",
+          "last_update_result_status": "update_result_no_updates",
+          "version": "text-209"
+        },
+        "entitlement": "NIDS",
+        "expires": 1825372800,
+        "last_update": 1794519777,
+        "last_update_attempt": 1795804733,
+        "last_update_method_status": "update_method_sched",
+        "last_update_result_status": "update_result_not_authorized",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-208"
+      },
+      "local_in_virtual_patching": {
+        "entitlement": "FMWR",
+        "expires": 1825372800,
+        "last_update": 1797948156,
+        "last_update_attempt": 1797948204,
+        "last_update_method_status": "update_method_manual",
+        "last_update_result_status": "update_result_no_updates",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-219"
+      },
+      "malicious_urls": {
+        "entitlement": "NIDS",
+        "expires": 1825372800,
+        "last_update": 1794508824,
+        "last_update_attempt": 1795804733,
+        "last_update_method_status": "update_method_sched",
+        "last_update_result_status": "update_result_not_authorized",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-220"
+      },
+      "mobile_malware": {
+        "entitlement": "AVDB",
+        "expires": 1825372800,
+        "last_update": 1797948156,
+        "last_update_attempt": 1797948204,
+        "last_update_method_status": "update_method_manual",
+        "last_update_result_status": "update_result_no_updates",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-205"
+      },
+      "ot_detection": {
+        "detect_definitions": {
+          "entitlement": "ISSS",
+          "expires": 1825372800,
+          "last_update": 1797948156,
+          "last_update_attempt": 1797948204,
+          "last_update_method_status": "update_method_manual",
+          "last_update_result_status": "update_result_no_updates",
+          "status": "licensed",
+          "type": "downloaded_fds_object",
+          "version": "text-223"
+        },
+        "patch_definitions": {
+          "entitlement": "ISSS",
+          "expires": 1825372800,
+          "last_update": 1797948156,
+          "last_update_attempt": 1797948204,
+          "last_update_method_status": "update_method_manual",
+          "last_update_result_status": "update_result_no_updates",
+          "status": "licensed",
+          "type": "downloaded_fds_object",
+          "version": "text-223"
+        }
+      },
+      "outbreak_prevention": {
+        "entitlement": "ZHVO",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_fortiguard_service"
+      },
+      "outbreak_security_rating": {
+        "entitlement": "FMWR",
+        "expires": 1825372800,
+        "last_update": 1797948156,
+        "last_update_attempt": 1797948204,
+        "last_update_method_status": "update_method_manual",
+        "last_update_result_status": "update_result_no_updates",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-215"
+      },
+      "psirt_security_rating": {
+        "entitlement": "FMWR",
+        "expires": 1825372800,
+        "last_update": 1797948156,
+        "last_update_attempt": 1797948204,
+        "last_update_method_status": "update_method_manual",
+        "last_update_result_status": "update_result_no_updates",
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-215"
+      },
+      "sdwan_network_monitor": {
+        "entitlement": "SWNM",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_fortiguard_service"
+      },
+      "sdwan_overlay_aas": {
+        "entitlement": "SWOS",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "live_cloud_service"
+      },
+      "security_rating": {
+        "entitlement": "FGSA",
+        "expires": 1825372800,
+        "status": "licensed",
+        "type": "functionality_enabling"
+      },
+      "sms": {
+        "max": 0,
+        "status": "no_license",
+        "type": "other",
+        "used": 0
+      },
+      "timezone_database": {
+        "last_update": 0,
+        "status": "licensed",
+        "type": "downloaded_fds_object",
+        "version": "text-216"
+      },
+      "vdom": {
+        "can_upgrade": true,
+        "max": 10,
+        "type": "platform",
+        "used": 4
+      },
+      "vm": {
+        "closed_network": false,
+        "cpu_max": 1,
+        "cpu_used": 1,
+        "is_payg": false,
+        "license_model": 5,
+        "license_platform_name": "text-224",
+        "license_source": "text-225",
+        "mem_used": 4136632320,
+        "status": "vm_valid",
+        "type": "platform",
+        "valid": true
+      },
+      "web_filtering": {
+        "category_list_version": 10,
+        "entitlement": "FURL",
+        "expires": 1825372800,
+        "running": true,
+        "status": "licensed",
+        "type": "live_fortiguard_service"
+      }
+    },
+    "serial": "text-7",
+    "status": "success",
+    "vdom": "root",
+    "version": "v7.4.13"
+  },
+  "params": {},
+  "path": "/monitor/license/status"
+}

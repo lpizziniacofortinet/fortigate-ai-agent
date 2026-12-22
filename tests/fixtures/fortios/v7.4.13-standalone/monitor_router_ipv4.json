@@ -1,0 +1,82 @@
+{
+  "http_status": 200,
+  "json": {
+    "build": 2933,
+    "http_method": "GET",
+    "name": "ipv4",
+    "path": "router",
+    "results": [
+      {
+        "distance": 10,
+        "gateway": "198.18.0.6",
+        "interface": "port1",
+        "ip_mask": "0.0.0.0/0",
+        "ip_version": 4,
+        "metric": 0,
+        "non_rc_gateway": "198.18.0.6",
+        "origin": "text-51",
+        "priority": 1,
+        "type": "static",
+        "vrf": 0
+      },
+      {
+        "distance": 0,
+        "gateway": "0.0.0.0",
+        "interface": "port1",
+        "ip_mask": "198.18.0.7/20",
+        "ip_version": 4,
+        "metric": 0,
+        "non_rc_gateway": "0.0.0.0",
+        "origin": "text-51",
+        "priority": 0,
+        "type": "connect",
+        "vrf": 0
+      },
+      {
+        "distance": 0,
+        "gateway": "0.0.0.0",
+        "interface": "text-36",
+        "ip_mask": "198.18.0.8/24",
+        "ip_version": 4,
+        "metric": 0,
+        "non_rc_gateway": "0.0.0.0",
+        "origin": "text-51",
+        "priority": 0,
+        "type": "connect",
+        "vrf": 0
+      },
+      {
+        "distance": 0,
+        "gateway": "0.0.0.0",
+        "interface": "port2",
+        "ip_mask": "198.18.0.9/20",
+        "ip_version": 4,
+        "metric": 0,
+        "non_rc_gateway": "0.0.0.0",
+        "origin": "text-51",
+        "priority": 0,
+        "type": "connect",
+        "vrf": 0
+      },
+      {
+        "distance": 0,
+        "gateway": "0.0.0.0",
+        "interface": "port3",
+        "ip_mask": "198.18.0.10/20",
+        "ip_version": 4,
+        "metric": 0,
+        "non_rc_gateway": "0.0.0.0",
+        "origin": "text-51",
+        "priority": 0,
+        "type": "connect",
+        "vrf": 0
+      }
+    ],
+    "serial": "text-7",
+    "status": "success",
+    "vdom": "root",
+    "version": "v7.4.13"
+  },
+  "params": {},
+  "path": "/monitor/router/ipv4"
+}

@@ -1,0 +1,52 @@
+{
+  "http_status": 200,
+  "json": {
+    "action": "",
+    "build": 2933,
+    "http_method": "GET",
+    "http_status": 200,
+    "limit_reached": false,
+    "matched_count": 4,
+    "name": "vdom",
+    "next_idx": 3,
+    "path": "system",
+    "results": [
+      {
+        "flag": 0,
+        "name": "text-38",
+        "q_origin_key": "text-38",
+        "short-name": "text-38",
+        "vcluster-id": 0
+      },
+      {
+        "flag": 0,
+        "name": "text-40",
+        "q_origin_key": "text-40",
+        "short-name": "text-40",
+        "vcluster-id": 0
+      },
+      {
+        "flag": 0,
+        "name": "root",
+        "q_origin_key": "root",
+        "short-name": "root",
+        "vcluster-id": 0
+      },
+      {
+        "flag": 0,
+        "name": "text-4",
+        "q_origin_key": "text-4",
+        "short-name": "text-4",
+        "vcluster-id": 0
+      }
+    ],
+    "revision": "text-199",
+    "serial": "text-7",
+    "size": 4,
+    "status": "success",
+    "vdom": "root",
+    "version": "v7.4.13"
+  },
+  "params": {},
+  "path": "/cmdb/system/vdom"
+}

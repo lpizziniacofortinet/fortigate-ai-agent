@@ -10,7 +10,9 @@ from tools.registry import ToolCapability, ToolSpec
 
 def _build_get_system_logs(context: InvestigationContext) -> Callable[..., Dict[str, Any]]:
     def get_system_logs(log_type: str = "event", limit: int = 15) -> Dict[str, Any]:
-        """Get recent system/event/traffic/security logs from the FortiGate."""
+        """Get recent logs. log_type: 'event' (all system events), or one of 'system', 'vpn', 'user', 'router', 'ha';
+        'traffic' (through the firewall), 'local-traffic' (to or from the firewall itself), or 'security'.
+        Use the specific type when investigating one area: other events can crowd it out of 'event'."""
         raw = context.get_or_fetch(
             cache_key="get_system_logs",
             cache_scope=f"{log_type}:{limit}",
